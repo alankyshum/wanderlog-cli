@@ -144,6 +144,19 @@ test('trips version reads only the ShareDB version channel', async t => {
   assert.equal(fake.frames.some(row => Object.hasOwn(row, 'op')), false);
 });
 
+test('trips version can fetch its starting version when --since is omitted', async t => {
+  const fake = new FakeShareDb();
+  const baseUrl = await fake.listen();
+  t.after(() => fake.close());
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wlog-watch-'));
+  const token = await tokenFile(root, baseUrl);
+  fake.version = 14;
+  const cli = runCli(['trips', 'version', 'trip123', '--token-file', token, '--base-url', baseUrl, '--json']);
+  const code = await new Promise(resolve => cli.child.once('close', resolve));
+  assert.equal(code, 0, cli.error());
+  assert.deepEqual(JSON.parse(cli.output()), { key: 'trip123', version: 14 });
+});
+
 test('trips watch emits version-only JSON lines for a pushed ShareDB op', async t => {
   const fake = new FakeShareDb();
   const baseUrl = await fake.listen();
