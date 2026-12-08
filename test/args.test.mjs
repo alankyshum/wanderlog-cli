@@ -77,6 +77,13 @@ test('auth login browser flow flags parse', () => {
   assert.equal(parsed.options.verbose, true);
 });
 
+test('trip watch accepts a known version', () => {
+  const parsed = parseArgs(['trips', 'watch', 'fixture-key', '--since', '42', '--json']);
+  assert.deepEqual(parsed.positional, ['fixture-key']);
+  assert.equal(parsed.options.since, '42');
+  assert.equal(parsed.options.format, 'json');
+});
+
 test('positional capture keeps delete id separate from --confirm value', () => {
   const parsed = parseArgs(['trips', 'delete', 'lpwekdgnmmcqjkjo', '--confirm', 'lpwekdgnmmcqjkjo']);
   assert.deepEqual(parsed.positional, ['lpwekdgnmmcqjkjo']);
