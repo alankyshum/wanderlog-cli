@@ -9,8 +9,8 @@ const MAX_RECONNECT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 20_000;
 
 export async function tripVersion(opts = {}, tripKey) {
-  const known = parseVersion(opts.since);
-  const since = known ?? await currentVersion(opts, tripKey);
+  const known = opts.since == null ? await currentVersion(opts, tripKey) : parseVersion(opts.since);
+  const since = known;
   const result = await fetchToVersion(opts, tripKey, since, { oneShot: true });
   return { key: tripKey, version: result };
 }
@@ -112,7 +112,10 @@ async function subscribeSession(opts, tripKey, since, keepaliveMs, onVersion) {
   try {
     const subscribed = connection.next('s');
     connection.send({ a: 's', c: COLLECTION, d: tripKey, v: version });
-    await subscribed;
+    const acknowledgement = await subscribed;
+    if (acknowledgement.c !== COLLECTION || acknowledgement.d !== tripKey || acknowledgement.error) {
+      throw new NetworkError('Wanderlog websocket subscription acknowledgement was invalid');
+    }
   } catch (error) {
     connection.close();
     throw error;
