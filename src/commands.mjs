@@ -59,6 +59,15 @@ async function dispatchTrips(opts, subcommand, args) {
       return ok(await trips.listTrips(opts));
     case 'get':
       return ok(await trips.getTrip(opts, args[0]));
+    case 'version': {
+      const watcher = await import('./trip-watch.mjs');
+      return ok(await watcher.tripVersion(opts, args[0]));
+    }
+    case 'watch': {
+      const watcher = await import('./trip-watch.mjs');
+      await watcher.watchTrip(opts, args[0]);
+      return ok(null);
+    }
     case 'create':
       await requireAuth(opts);
       return ok(await trips.createTrip(opts, { destination: joinArgs(args), startDate: opts.startDate || opts.start, endDate: opts.endDate || opts.end }));
@@ -93,7 +102,7 @@ async function dispatchTrips(opts, subcommand, args) {
       await requireAuth(opts);
       return ok(await trips.deleteTrip(opts, args[0], { confirm: opts.confirm }));
     default:
-      throw new UsageError('Usage: wlog trips <list|get|create|rename|set-dates|validate|fetch|travel|delete>');
+      throw new UsageError('Usage: wlog trips <list|get|version|watch|create|rename|set-dates|validate|fetch|travel|delete>');
   }
 }
 
@@ -326,8 +335,13 @@ AUTH LOGIN
 FALLBACK
   wlog auth import-cookie --cookie 'connect.sid=...'
 `,
-    trips: `Usage: wlog trips <list|get|create|rename|set-dates|validate|fetch|travel|delete> [tripKey] [options]
+    trips: `Usage: wlog trips <list|get|version|watch|create|rename|set-dates|validate|fetch|travel|delete> [tripKey] [options]
 
+  version <tripKey> [--since N] --json
+      One read-only ShareDB fetch from a known version; returns only {key,version}.
+  watch <tripKey> [--since N] --json
+      Long-running read-only subscription with keepalive and reconnect; stdout is one
+      {key,version} line per change and no operation contents. Trip keys are secrets.
   validate <tripKey> [--check-dates] [--forbid-hotel-bookings] [--json]
       Structure check. --check-dates also requires one dayPlan section per trip day, dated
       startDate + i in order; with --check-dates an invalid trip exits 1.

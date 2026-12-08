@@ -25,6 +25,20 @@ export GOOGLE_MAPS_API_KEY="$(op read 'op://Env-Secrets/26e6zxdbj5ndyk6ay2blqk7r
 
 Never print or write the key, token, or cookie.
 
+## Live trip versions
+
+`wlog trips version <tripKey> --since <version> --json` performs one read-only
+ShareDB `f` request from the known version and returns exactly
+`{"key":"<tripKey>","version":N}`. Omit `--since` only when the caller needs
+the CLI to fetch the current version first.
+
+`wlog trips watch <tripKey> [--since <version>] --json` keeps an authenticated
+ShareDB subscription open, sends a keepalive fetch every 60 seconds, reconnects
+with exponential backoff, and emits one stdout JSON line per detected version
+change. It emits only `{key,version}`—never operation contents. Connection
+status is emitted as JSON on stderr when `--json` is used. Wanderlog trip keys
+are credentials: do not put them in service logs or metrics.
+
 ## Canonical one-shot itinerary recipe
 
 For “create an itinerary for <trip>”, use the destination and title as separate concepts. `trips create` resolves argument 1 through geo-autocomplete; it does **not** take a title.
