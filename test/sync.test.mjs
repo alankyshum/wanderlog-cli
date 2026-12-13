@@ -112,6 +112,24 @@ test('adopted checklist rows keep their Wanderlog ids only on an unambiguous exa
   const ambiguous = clone(doc);
   ambiguous.tripPlan.itinerary.sections[0].blocks[0].items.push({ id: 66, checked: true, text: text('adopted') });
   assert.deepEqual(matchNew(ambiguous, desired, lock).matched, {});
+  const reserved = clone(lock);
+  reserved.entries.tasks.rows.previous = 44;
+  assert.deepEqual(matchNew(doc, desired, reserved).matched, {}, 'never rebind an id owned by a previous key');
+});
+
+test('desired checklist row keys must be present and unique', async () => {
+  for (const kind of ['missing', 'duplicate']) {
+    const desired = clone(DESIRED);
+    const checklist = desired.sections.flatMap(section => section.blocks).find(block => block.type === 'checklist');
+    assert.ok(checklist && checklist.items.length >= 2);
+    if (kind === 'missing') delete checklist.items[0].key;
+    else checklist.items[1].key = checklist.items[0].key;
+    const dir = tmp();
+    const f = files(dir, { snap: docOf('base'), desired });
+    const result = await runSync({ snapshot: f.snap, desired: f.desired }, 'plan', [TRIP]);
+    assert.equal(result.exitCode, EXIT.usage);
+    assert.match(JSON.parse(result.rawOutput).error.message, /unique nonempty row keys/);
+  }
 });
 
 // ---------- parity with the vault's reference (fake_sync_wlog.py) ----------

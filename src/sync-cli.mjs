@@ -148,6 +148,12 @@ export function loadDesired(path) {
       if (b.type === 'checklist' && (!Array.isArray(b.items) || b.items.some(r => !Number.isInteger(r?.id)))) {
         throw new SyncExit(EXIT.usage, `--desired: checklist ${b.key} needs items with integer ids`);
       }
+      if (b.type === 'checklist') {
+        const rowKeys = b.items.map(row => row.key);
+        if (rowKeys.some(key => typeof key !== 'string' || !key) || new Set(rowKeys).size !== rowKeys.length) {
+          throw new SyncExit(EXIT.usage, `--desired: checklist ${b.key} needs unique nonempty row keys`);
+        }
+      }
     }
   }
   return desired;

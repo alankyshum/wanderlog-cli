@@ -316,7 +316,10 @@ export function matchNew(doc, desired, lock) {
           const wanted = strip(b);
           // Only adopt rows when the entire checklist already has the desired content and order.
           // Refuse ambiguous identical new rows rather than attach the wrong identity.
-          const knownRows = new Set((b.items || []).filter(row => !row.new).map(row => row.id));
+          const knownRows = new Set([
+            ...Object.values(lock?.entries?.[b.key]?.rows || {}).map(Number),
+            ...(b.items || []).filter(row => !row.new).map(row => row.id),
+          ]);
           const unknown = current.items.filter(row => !knownRows.has(row.id));
           const newRows = b.items.filter(row => row.new);
           const value = row => canon({ text: textOf(row.text), checked: Boolean(row.checked) });
