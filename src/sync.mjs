@@ -309,6 +309,33 @@ export function matchNew(doc, desired, lock) {
     const rawSection = !s.new ? raw.get(s.id) : null;
     const free = (rawSection?.blocks || []).filter(b => BLOCK_TYPES.includes(b.type) && !known.has(Number(b.id))).map(normBlock);
     for (const b of s.blocks) {
+      if (!b.new && b.type === 'checklist' && b.items?.some(row => row.new)) {
+        const existing = (rawSection?.blocks || []).find(block => Number(block.id) === b.id && block.type === 'checklist');
+        if (existing) {
+          const current = normBlock(existing);
+          const wanted = strip(b);
+          // Only adopt rows when the entire checklist already has the desired content and order.
+          // Refuse ambiguous identical new rows rather than attach the wrong identity.
+          const knownRows = new Set((b.items || []).filter(row => !row.new).map(row => row.id));
+          const unknown = current.items.filter(row => !knownRows.has(row.id));
+          const newRows = b.items.filter(row => row.new);
+          const value = row => canon({ text: textOf(row.text), checked: Boolean(row.checked) });
+          const unique = newRows.every(row => unknown.filter(item => value(item) === value(row)).length === 1 &&
+            newRows.filter(item => value(item) === value(row)).length === 1);
+          const aligned = current.items.length === b.items.length && b.items.every((row, i) =>
+            value(row) === value(current.items[i]) && (row.new ? !knownRows.has(current.items[i].id) : row.id === current.items[i].id));
+          if (unique && aligned && same(noIds(wanted), noIds(current))) {
+            const rows = {};
+            b.items.forEach((row, i) => {
+              if (!row.new) return;
+              row.id = current.items[i].id;
+              row.new = false;
+              rows[row.key] = row.id;
+            });
+            matched[b.key] = { id: b.id, rows };
+          }
+        }
+      }
       if (!b.new) continue;
       const want = canon(noIds(strip(b)));
       const index = free.findIndex(w => canon(noIds(w)) === want);

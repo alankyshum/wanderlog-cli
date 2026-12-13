@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import {
   EXIT, SyncExit, analyse, applyJson0, assertBatchSchema, buildApplyBatch, canon, checkBlockSchema, nativeBlock,
-  normOps, redactTripDoc, stableJson, writeBlock,
+  matchNew, normOps, redactTripDoc, stableJson, writeBlock,
 } from '../src/sync.mjs';
 import { runSync, syncApply, syncPlan, syncRestore, fetchRedacted } from '../src/sync-cli.mjs';
 import { validateTripPlanStructure } from '../src/validation.mjs';
@@ -82,6 +82,37 @@ const withoutMeta = result => {
 const docOf = name => V.docs[name];
 const desiredOf = name => (name === true ? DESIRED : name === 'desired2' ? V.desired2 : null);
 const lockOf = name => (name === 'lock' ? LOCK : name === 'lock2' ? V.lock2 : null);
+
+test('adopted checklist rows keep their Wanderlog ids only on an unambiguous exact match', () => {
+  const text = s => ({ ops: [{ insert: `${s}\n` }] });
+  const doc = { tripPlan: { itinerary: { sections: [{ id: 11, blocks: [{
+    id: 22, type: 'checklist', title: 'Tasks', items: [
+      { id: 33, checked: false, text: text('existing') },
+      { id: 44, checked: true, text: text('adopted') },
+    ],
+  }] }] } } };
+  const desired = { sections: [{ id: 11, new: false, blocks: [{
+    id: 22, key: 'tasks', new: false, type: 'checklist', title: 'Tasks', items: [
+      { id: 33, key: 'existing', new: false, checked: false, text: text('existing') },
+      { id: 55, key: 'adopted', new: true, checked: true, text: text('adopted') },
+    ],
+  }] }] };
+  const lock = { entries: { tasks: { block: 22, rows: { existing: 33 } } } };
+  const result = matchNew(doc, desired, lock);
+  assert.deepEqual(result.matched, { tasks: { id: 22, rows: { adopted: 44 } } });
+  assert.equal(result.desired.sections[0].blocks[0].items[1].id, 44);
+  assert.equal(desired.sections[0].blocks[0].items[1].id, 55, 'input is not modified');
+
+  const different = clone(doc);
+  different.tripPlan.itinerary.sections[0].blocks[0].items[1].checked = false;
+  assert.deepEqual(matchNew(different, desired, lock).matched, {});
+  const reordered = clone(doc);
+  reordered.tripPlan.itinerary.sections[0].blocks[0].items.reverse();
+  assert.deepEqual(matchNew(reordered, desired, lock).matched, {});
+  const ambiguous = clone(doc);
+  ambiguous.tripPlan.itinerary.sections[0].blocks[0].items.push({ id: 66, checked: true, text: text('adopted') });
+  assert.deepEqual(matchNew(ambiguous, desired, lock).matched, {});
+});
 
 // ---------- parity with the vault's reference (fake_sync_wlog.py) ----------
 
