@@ -303,6 +303,8 @@ export function matchNew(doc, desired, lock) {
   const raw = rawSectionMap(tripPlanOf(doc));
   const out = clone(desired);
   const known = new Set(Object.values(lock?.entries || {}).map(e => Number(e.block)));
+  const reservedRows = new Set(Object.values(lock?.entries || {}).flatMap(entry =>
+    Object.values(entry.rows || {}).map(Number)));
   for (const s of out.sections) for (const b of s.blocks) if (!b.new) known.add(b.id);
   const matched = {};
   for (const s of out.sections) {
@@ -317,7 +319,7 @@ export function matchNew(doc, desired, lock) {
           // Only adopt rows when the entire checklist already has the desired content and order.
           // Refuse ambiguous identical new rows rather than attach the wrong identity.
           const knownRows = new Set([
-            ...Object.values(lock?.entries?.[b.key]?.rows || {}).map(Number),
+            ...reservedRows,
             ...(b.items || []).filter(row => !row.new).map(row => row.id),
           ]);
           const unknown = current.items.filter(row => !knownRows.has(row.id));

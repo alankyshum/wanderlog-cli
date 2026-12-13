@@ -115,6 +115,8 @@ test('adopted checklist rows keep their Wanderlog ids only on an unambiguous exa
   const reserved = clone(lock);
   reserved.entries.tasks.rows.previous = 44;
   assert.deepEqual(matchNew(doc, desired, reserved).matched, {}, 'never rebind an id owned by a previous key');
+  const renamedBlock = { entries: { oldTasks: { block: 22, rows: { existing: 33, previous: 44 } } } };
+  assert.deepEqual(matchNew(doc, desired, renamedBlock).matched, {}, 'renaming a block never releases locked row ids');
 });
 
 test('desired checklist row keys must be present and unique', async () => {
