@@ -76,7 +76,8 @@ function fakeServer(t, doc, hooks = {}) {
 }
 
 const withoutMeta = result => {
-  const { desired, resolved, ...rest } = result;
+  // missing_mapped is an additive review field not present in the legacy vectors.
+  const { desired, resolved, missing_mapped, ...rest } = result;
   return rest;
 };
 const docOf = name => V.docs[name];
@@ -183,6 +184,85 @@ test('plan with --snapshot writes the drift report and exits 3 on refusals with 
   assert.equal(written.snapshot, null);
   assert.deepEqual(written.drift, out.drift);
   assert.equal(statSync(report).mode & 0o777, 0o600);
+});
+
+test('reviewed missing IDs are exact, version-bound, audited and one-shot even without a remote write', async t => {
+  const server = fakeServer(t, docOf('after'));
+  const dir = tmp();
+  const lock = clone(V.lock2);
+  for (let i = 1; i <= 4; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
+  const f = files(dir, { desired: V.desired2, lock });
+  const report = join(dir, 'review.json');
+  const plan = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
+  assert.equal(plan.exitCode, EXIT.refused);
+  assert.deepEqual(plan.output.missing_mapped.map(row => row.id), [990000001, 990000002, 990000003, 990000004]);
+  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
+    expectVersion: String(plan.output.version), ackDrift: report };
+  const ids = plan.output.missing_mapped.map(row => String(row.id));
+  const unacknowledged = await runSync(base, 'apply', [TRIP]);
+  assert.equal(unacknowledged.exitCode, EXIT.refused);
+  assert.match(JSON.parse(unacknowledged.rawOutput).error.message, /mapped blocks are missing/);
+  const partial = await runSync({ ...base, ackMissingBlocks: ids.slice(0, 3) }, 'apply', [TRIP]);
+  assert.equal(partial.exitCode, EXIT.refused);
+  const duplicate = await runSync({ ...base, ackMissingBlocks: [ids[0], ids[1], ids[2], ids[2]] }, 'apply', [TRIP]);
+  assert.equal(duplicate.exitCode, EXIT.refused);
+  const wrongVersion = await runSync({ ...base, expectVersion: '1', ackMissingBlocks: ids }, 'apply', [TRIP]);
+  assert.equal(wrongVersion.exitCode, EXIT.version);
+  const accepted = await syncApply({ ...base, ackMissingBlocks: ids }, TRIP);
+  assert.equal(accepted.exitCode, EXIT.ok);
+  assert.equal(accepted.output.ops_applied, 0);
+  const audit = accepted.output.missing_acknowledgment.audit;
+  assert.equal(statSync(audit).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(audit, 'utf8')).missing_mapped, plan.output.missing_mapped);
+  const replay = await runSync({ ...base, ackMissingBlocks: ids }, 'apply', [TRIP]);
+  assert.equal(replay.exitCode, EXIT.refused);
+  assert.match(JSON.parse(replay.rawOutput).error.message, /already consumed/);
+  assert.equal(server.posts.length, 0);
+});
+
+test('missing acknowledgment refuses changed desired and never bypasses other structural guards', async t => {
+  const doc = clone(docOf('after'));
+  const server = fakeServer(t, doc);
+  const dir = tmp();
+  const lock = clone(V.lock2);
+  for (let i = 1; i <= 4; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
+  const f = files(dir, { desired: V.desired2, lock });
+  const report = join(dir, 'review.json');
+  const plan = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
+  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
+    expectVersion: String(plan.output.version), ackDrift: report,
+    ackMissingBlocks: plan.output.missing_mapped.map(row => String(row.id)) };
+  const changed = clone(V.desired2);
+  changed.sections[0].heading += ' changed';
+  const changedFiles = files(dir, { changed });
+  assert.equal((await runSync({ ...base, desired: changedFiles.changed }, 'apply', [TRIP])).exitCode, EXIT.refused);
+  // An unrelated duplicate section remains a refusal even with the reviewed IDs.
+  server.doc.tripPlan.itinerary.sections.push(clone(server.doc.tripPlan.itinerary.sections[0]));
+  assert.equal((await runSync(base, 'apply', [TRIP])).exitCode, EXIT.refused);
+  assert.equal(server.posts.length, 0);
+});
+
+test('reviewed missing mappings are claimed before one guarded write', async t => {
+  const server = fakeServer(t, docOf('after'));
+  const dir = tmp();
+  const lock = clone(V.lock2);
+  for (let i = 1; i <= 4; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
+  const desired = clone(V.desired2);
+  const section = desired.sections.find(s => s.key === 'day:2027-05-11');
+  section.heading += ' updated';
+  const f = files(dir, { desired, lock });
+  const report = join(dir, 'review.json');
+  const plan = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
+  assert.equal(plan.exitCode, EXIT.refused);
+  const ids = plan.output.missing_mapped.map(row => String(row.id));
+  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
+    expectVersion: String(plan.output.version), ackDrift: report, ackMissingBlocks: ids };
+  const applied = await syncApply(base, TRIP);
+  assert.equal(applied.exitCode, EXIT.ok);
+  assert.equal(applied.output.verified, true);
+  assert.equal(applied.output.ops_applied, 1);
+  assert.equal(server.posts.length, 1);
+  assert.ok(statSync(applied.output.missing_acknowledgment.audit).isFile());
 });
 
 test('plan refuses a snapshot of another trip', async () => {

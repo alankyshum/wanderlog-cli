@@ -14,7 +14,7 @@ const VALUE_FLAGS = new Set([
   'alias', 'timezone', 'room', 'traveler-names', 'confirmation-number', 'section-id',
   'id', 'amount', 'currency', 'category', 'description', 'date', 'paid-by', 'split-with',
   'external-id', 'owner-tag', 'expect-external-id', 'expect-description',
-  'desired', 'last', 'snapshot', 'out-snapshot', 'out-report', 'expect-version', 'ack-drift', 'from-snapshot', 'target-lock',
+  'desired', 'last', 'snapshot', 'out-snapshot', 'out-report', 'expect-version', 'ack-drift', 'ack-missing-block', 'from-snapshot', 'target-lock',
   'out', 'place-id', 'near', 'radius', 'from', 'to', 'since',
 ]);
 
@@ -55,6 +55,7 @@ const OPTION_KEYS = {
   'out-report': 'outReport',
   'expect-version': 'expectVersion',
   'ack-drift': 'ackDrift',
+  'ack-missing-block': 'ackMissingBlocks',
   'from-snapshot': 'fromSnapshot',
   'target-lock': 'targetLock',
   'place-id': 'placeId',
@@ -98,7 +99,8 @@ export function parseArgs(argv) {
       if (value === undefined || value.startsWith('--')) {
         throw new UsageError(`Flag --${rawName} requires a value`);
       }
-      options[key] = value;
+      if (rawName === 'ack-missing-block') (options[key] ||= []).push(value);
+      else options[key] = value;
       continue;
     }
 
