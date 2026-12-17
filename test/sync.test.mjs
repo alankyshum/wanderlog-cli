@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -208,6 +208,11 @@ test('reviewed missing IDs are exact, version-bound, audited and one-shot even w
   assert.equal(duplicate.exitCode, EXIT.refused);
   const wrongVersion = await runSync({ ...base, expectVersion: '1', ackMissingBlocks: ids }, 'apply', [TRIP]);
   assert.equal(wrongVersion.exitCode, EXIT.version);
+  const preview = await runSync({ ...base, ackMissingBlocks: ids }, 'plan', [TRIP]);
+  assert.equal(preview.exitCode, EXIT.ok);
+  assert.equal(JSON.parse(preview.rawOutput).op_count, 0);
+  assert.deepEqual(JSON.parse(preview.rawOutput).refusals, []);
+  assert.equal(existsSync(base.configDir), false);
   const accepted = await syncApply({ ...base, ackMissingBlocks: ids }, TRIP);
   assert.equal(accepted.exitCode, EXIT.ok);
   assert.equal(accepted.output.ops_applied, 0);
@@ -218,6 +223,93 @@ test('reviewed missing IDs are exact, version-bound, audited and one-shot even w
   assert.equal(replay.exitCode, EXIT.refused);
   assert.match(JSON.parse(replay.rawOutput).error.message, /already consumed/);
   assert.equal(server.posts.length, 0);
+});
+
+test('reviewed plan uses apply gates without posts, output files or consuming its one-shot claim', async t => {
+  const server = fakeServer(t, docOf('after'));
+  const dir = tmp();
+  const lock = clone(V.lock2);
+  for (let i = 1; i <= 5; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
+  const desired = clone(V.desired2);
+  desired.sections.find(s => s.key === 'day:2027-05-11').heading += ' updated';
+  const f = files(dir, { desired, lock });
+  const report = join(dir, 'review.json');
+  const initial = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
+  assert.equal(initial.exitCode, EXIT.refused);
+  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
+    expectVersion: String(initial.output.version), ackDrift: report,
+    ackMissingBlocks: initial.output.missing_mapped.map(row => String(row.id)) };
+  const preview = await runSync(base, 'plan', [TRIP]);
+  assert.equal(preview.exitCode, EXIT.ok);
+  const output = JSON.parse(preview.rawOutput);
+  assert.deepEqual(output.refusals, []);
+  assert.equal(output.op_count, 1);
+  assert.deepEqual(output.ops, initial.output.ops);
+  assert.equal(existsSync(base.configDir), false);
+  assert.equal(server.posts.length, 0);
+  const parsed = parseArgs(['sync', 'plan', TRIP, '--desired', f.desired, '--last', f.lock,
+    '--expect-version', base.expectVersion, '--ack-drift', report,
+    ...base.ackMissingBlocks.flatMap(id => ['--ack-missing-block', id]), '--json']);
+  const tokenFile = files(dir, { token: { version: 1, baseUrl: 'https://wanderlog.com', createdAt: 'test', updatedAt: 'test',
+    cookies: [{ ...opts.cookies[0], domain: 'wanderlog.com', path: '/' }] } }).token;
+  const dispatched = await createCommandDispatcher({ ...opts, ...parsed.options, tokenFile, configDir: base.configDir })
+    .execute(parsed.command, parsed.subcommand, parsed.args);
+  assert.equal(dispatched.exitCode, EXIT.ok, dispatched.rawOutput);
+  assert.equal(JSON.parse(dispatched.rawOutput).op_count, 1);
+  assert.equal(existsSync(base.configDir), false);
+  assert.equal((await runSync(base, 'plan', [TRIP])).exitCode, EXIT.ok);
+  const apply = await syncApply(base, TRIP);
+  assert.equal(apply.exitCode, EXIT.ok);
+  assert.equal(server.posts.length, 1);
+  // Restore the version to prove that a consumed claim itself refuses another preview.
+  server.doc = clone(docOf('after'));
+  const consumed = await runSync(base, 'plan', [TRIP]);
+  assert.equal(consumed.exitCode, EXIT.refused);
+  assert.match(JSON.parse(consumed.rawOutput).error.message, /already consumed/);
+});
+
+test('reviewed plan fails closed on every bound input, drift and independent refusal', async t => {
+  const server = fakeServer(t, docOf('after'));
+  const dir = tmp();
+  const lock = clone(V.lock2);
+  for (let i = 1; i <= 5; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
+  const f = files(dir, { desired: V.desired2, lock });
+  const report = join(dir, 'review.json');
+  const initial = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
+  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
+    expectVersion: String(initial.output.version), ackDrift: report,
+    ackMissingBlocks: initial.output.missing_mapped.map(row => String(row.id)) };
+  const badDesired = clone(V.desired2); badDesired.sections[0].heading += ' changed';
+  const badLock = clone(lock); badLock.entries.extra = { block: 123, hash: 'old' };
+  const badReport = JSON.parse(readFileSync(report, 'utf8')); badReport.trip = 'wrongtrip';
+  const badVersionReport = JSON.parse(readFileSync(report, 'utf8')); badVersionReport.version++;
+  const badMissingReport = JSON.parse(readFileSync(report, 'utf8')); badMissingReport.missing_mapped[0].key = 'wrong';
+  const changed = files(dir, { badDesired, badLock, badReport, badVersionReport, badMissingReport });
+  for (const [options, code] of [
+    [{ ackMissingBlocks: base.ackMissingBlocks.slice(1) }, EXIT.refused],
+    [{ ackMissingBlocks: [...base.ackMissingBlocks.slice(0, 4), base.ackMissingBlocks[0]] }, EXIT.refused],
+    [{ expectVersion: '1' }, EXIT.version],
+    [{ desired: changed.badDesired }, EXIT.refused], [{ last: changed.badLock }, EXIT.refused],
+    [{ ackDrift: changed.badReport }, EXIT.usage], [{ ackDrift: changed.badVersionReport }, EXIT.refused],
+    [{ ackDrift: changed.badMissingReport }, EXIT.refused],
+    [{ ackDrift: undefined }, EXIT.usage], [{ last: undefined }, EXIT.usage],
+    [{ snapshot: 'unused' }, EXIT.usage], [{ outReport: join(dir, 'unexpected') }, EXIT.usage],
+    [{ outSnapshot: join(dir, 'unexpected') }, EXIT.usage],
+  ]) assert.equal((await runSync({ ...base, ...options }, 'plan', [TRIP])).exitCode, code, JSON.stringify(options));
+  assert.equal((await runSync({ ...base, ackMissingBlocks: undefined }, 'plan', [TRIP])).exitCode, EXIT.usage);
+  const unacked = JSON.parse(readFileSync(report, 'utf8')); unacked.drift = [];
+  // Inject a drift fingerprint without changing the report's other bindings.
+  server.doc.tripPlan.itinerary.sections[0].heading += ' drift';
+  const unackedPath = files(dir, { unacked }).unacked;
+  assert.equal((await runSync({ ...base, ackDrift: unackedPath }, 'plan', [TRIP])).exitCode, EXIT.drift);
+  server.doc = clone(docOf('after'));
+  server.doc.tripPlan.key = 'anothertrip';
+  assert.equal((await runSync(base, 'plan', [TRIP])).exitCode, EXIT.refused);
+  server.doc = clone(docOf('after'));
+  server.doc.tripPlan.itinerary.sections.push(clone(server.doc.tripPlan.itinerary.sections[0]));
+  assert.equal((await runSync(base, 'plan', [TRIP])).exitCode, EXIT.refused);
+  assert.equal(server.posts.length, 0);
+  assert.equal(existsSync(base.configDir), false);
 });
 
 test('missing acknowledgment refuses changed desired and never bypasses other structural guards', async t => {

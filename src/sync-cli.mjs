@@ -2,11 +2,11 @@
 // input files, fetching, the version and drift gates, posting one guarded batch, verifying and
 // writing private (0600) output files. The pure logic is in sync.mjs.
 
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createClient } from './client.mjs';
 import { applyGuardedOps } from './trips.mjs';
-import { getConfigDir } from './token-store.mjs';
+import { configDirPath, getConfigDir } from './token-store.mjs';
 import {
   AuthExpiredError, AuthRequiredError, ConcurrentChangeError, NotFoundError, TokenCorruptError, UsageError, VerificationError,
 } from './errors.mjs';
@@ -267,6 +267,19 @@ async function claimMissing(opts, tripKey, version, desired, lock, missing) {
   return path;
 }
 
+// Preview checks the existing claim without creating a directory or consuming it. Apply still
+// makes the exclusive claim, so a concurrent claim after this check is refused by apply.
+function checkMissingClaim(opts, tripKey, version) {
+  const path = join(configDirPath(opts), 'sync-missing-acknowledgments', `${sha([tripKey, version])}.json`);
+  try {
+    lstatSync(path);
+  } catch (err) {
+    if (err.code === 'ENOENT') return;
+    throw new SyncExit(EXIT.guard, `Could not inspect missing-block acknowledgment (${err.code ?? err.message}); nothing written to Wanderlog`);
+  }
+  throw new SyncExit(EXIT.refused, 'A missing-block acknowledgment for this trip and version was already consumed; inspect before proceeding');
+}
+
 function landed(desired) {
   const out = structuredClone(desired);
   for (const s of out.sections) {
@@ -314,6 +327,17 @@ async function post(opts, tripKey, components, label) {
 
 export async function syncPlan(opts, tripKey) {
   if (!tripKey) throw new SyncExit(EXIT.usage, 'Usage: wlog sync plan <tripKey> [--desired F] [--last F] [--snapshot F] [--out-snapshot F] [--out-report F] --json');
+  if (opts.ackMissingBlocks !== undefined) {
+    if (opts.snapshot || opts.outSnapshot || opts.outReport) throw new SyncExit(EXIT.usage, 'Reviewed plan fetches live and cannot use --snapshot, --out-snapshot or --out-report');
+    required(opts.last, '--last');
+    required(opts.ackDrift, '--ack-drift');
+    const prepared = await prepareApply(opts, tripKey);
+    if (prepared.missingAck) checkMissingClaim(opts, tripKey, prepared.before);
+    prepareBatch(prepared);
+    const found = prepared.found;
+    return { exitCode: EXIT.ok, output: planOutput(found) };
+  }
+  if (opts.ackDrift !== undefined || opts.expectVersion !== undefined) throw new SyncExit(EXIT.usage, '--ack-drift and --expect-version on plan require --ack-missing-block');
   const desired = opts.desired ? await completeAirlines(opts, loadDesired(opts.desired)) : null;
   const lock = opts.last ? loadLock(opts.last, '--last') : null;
   let doc;
@@ -330,15 +354,19 @@ export async function syncPlan(opts, tripKey) {
     writePrivate(opts.outReport, stableJson({ trip: tripKey, version: found.version, snapshot, drift: found.drift,
       missing_mapped: found.missing_mapped, desired_hash: desired ? sha(desired) : null, lock_hash: sha(lock) }));
   }
-  const output = {
-    version: found.version, op_count: found.op_count, ops: found.ops, drift: found.drift, refusals: found.refusals,
-    hashes: found.hashes, matched: found.matched, resolved: found.resolved, missing_mapped: found.missing_mapped,
-  };
+  const output = planOutput(found);
   return { exitCode: found.refusals.length ? EXIT.refused : EXIT.ok, output };
 }
 
-export async function syncApply(opts, tripKey) {
-  if (!tripKey) throw new SyncExit(EXIT.usage, 'Usage: wlog sync apply <tripKey> --desired F --last F --expect-version N [--ack-drift F] [--out-snapshot F] --json');
+function planOutput(found) {
+  return {
+    version: found.version, op_count: found.op_count, ops: found.ops, drift: found.drift, refusals: found.refusals,
+    hashes: found.hashes, matched: found.matched, resolved: found.resolved, missing_mapped: found.missing_mapped,
+  };
+}
+
+// Shared by reviewed preview and apply, so both use precisely the same live input and gates.
+async function prepareApply(opts, tripKey) {
   const desired = await completeAirlines(opts, loadDesired(required(opts.desired, '--desired')));
   const lock = opts.last ? loadLock(opts.last, '--last') : null;
   const expected = expectVersion(opts.expectVersion);
@@ -353,12 +381,13 @@ export async function syncApply(opts, tripKey) {
   const refusals = [...new Set([...found.refusals, ...keyRefusal(doc, tripKey)])].sort();
   if (refusals.length) throw new SyncExit(EXIT.refused, `Refused: ${refusals.join('; ')}`, { refusals });
   gateDrift(found.drift, ack);
+  return { desired, lock, doc, before, found, missingAck };
+}
 
+function prepareBatch({ doc, found, lock }) {
   const target = landed(found.desired);
   const afterLock = postLock(lock, target);
-  let after = doc;
   let components = [];
-  let missingAudit;
   if (found.op_count > 0) {
     const batch = buildApplyBatch(doc, found.desired, lock);
     components = batch.components;
@@ -370,6 +399,18 @@ export async function syncApply(opts, tripKey) {
     if (check.op_count || check.refusals.length) {
       throw new SyncExit(EXIT.refused, 'Refusing a batch that does not reach the desired state when simulated (CLI bug); nothing written', { refusals: check.refusals, ops: check.ops });
     }
+  }
+  return { target, afterLock, components };
+}
+
+export async function syncApply(opts, tripKey) {
+  if (!tripKey) throw new SyncExit(EXIT.usage, 'Usage: wlog sync apply <tripKey> --desired F --last F --expect-version N [--ack-drift F] [--out-snapshot F] --json');
+  const prepared = await prepareApply(opts, tripKey);
+  const { desired, lock, doc, before, found, missingAck } = prepared;
+  const { target, afterLock, components } = prepareBatch(prepared);
+  let after = doc;
+  let missingAudit;
+  if (found.op_count > 0) {
     if (missingAck) missingAudit = await claimMissing(opts, tripKey, before, desired, lock, found.missing_mapped);
     after = await post(opts, tripKey, components, `sync of ${found.op_count} section op(s)`);
   }
@@ -468,7 +509,7 @@ export function failure(exitCode, message, payload = {}) {
 export async function runSync(opts, subcommand, args) {
   const commands = { plan: syncPlan, apply: syncApply, restore: syncRestore };
   try {
-    if (opts.ackMissingBlocks !== undefined && subcommand !== 'apply') throw new SyncExit(EXIT.usage, '--ack-missing-block is supported only by sync apply');
+    if (opts.ackMissingBlocks !== undefined && !['plan', 'apply'].includes(subcommand)) throw new SyncExit(EXIT.usage, '--ack-missing-block is supported only by sync plan and apply');
     const command = commands[subcommand];
     if (!command) throw new SyncExit(EXIT.usage, 'Usage: wlog sync <plan|apply|restore> <tripKey> ... --json');
     const { exitCode, output } = await command(opts, args[0]);
