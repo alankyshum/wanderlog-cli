@@ -12,8 +12,12 @@ function expandHome(value) {
     : value;
 }
 
+export function configDirPath(opts = {}) {
+  return path.resolve(expandHome(opts.configDir || process.env.WANDERLOG_CONFIG_DIR || '~/.config/wanderlog'));
+}
+
 export async function getConfigDir(opts = {}) {
-  const dir = path.resolve(expandHome(opts.configDir || process.env.WANDERLOG_CONFIG_DIR || '~/.config/wanderlog'));
+  const dir = configDirPath(opts);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   await fs.chmod(dir, 0o700).catch(() => {});
   return dir;
