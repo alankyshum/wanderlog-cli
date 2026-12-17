@@ -58,21 +58,35 @@ export async function handlePatchSubscription(request, env, planId) {
 // PUT /wanderlog/api/v1/subscriptions/:planId/events — store file-built events
 // (schema-checked, size-capped) and switch the subscription to source: 'file'.
 export async function handlePutEvents(request, env, planId) {
+  const parsed = await readEvents(request, planId);
+  if (parsed.response) return parsed.response;
+  const sha256 = await sha256Hex(JSON.stringify(parsed.doc));
+  const entry = await putFileEvents(env, planId, parsed.doc, { sha256 });
+  return jsonResponse({ planId, source: entry.source, events: entry.eventsCount, sha256, version: await getVersion(env) });
+}
+
+// Authenticated read-only validation uses the exact same parser as publishing.
+export async function handleValidateEvents(request) {
+  const parsed = await readEvents(request, null);
+  if (parsed.response) return parsed.response;
+  return jsonResponse({ valid: true, events: parsed.doc.events.length,
+                        sha256: await sha256Hex(JSON.stringify(parsed.doc)) });
+}
+
+async function readEvents(request, planId) {
   const declared = Number(request.headers.get('Content-Length') ?? 0);
-  if (declared > MAX_BODY_BYTES) return jsonResponse({ error: `body exceeds ${MAX_BODY_BYTES} bytes` }, { status: 413 });
+  if (declared > MAX_BODY_BYTES) return { response: jsonResponse({ error: `body exceeds ${MAX_BODY_BYTES} bytes` }, { status: 413 }) };
   const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.byteLength > MAX_BODY_BYTES) return jsonResponse({ error: `body exceeds ${MAX_BODY_BYTES} bytes` }, { status: 413 });
+  if (bytes.byteLength > MAX_BODY_BYTES) return { response: jsonResponse({ error: `body exceeds ${MAX_BODY_BYTES} bytes` }, { status: 413 }) };
   let body;
   try {
     body = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    return jsonResponse({ error: 'invalid JSON body' }, { status: 400 });
+    return { response: jsonResponse({ error: 'invalid JSON body' }, { status: 400 }) };
   }
   const result = validateEventsDocument(body, { planId });
-  if (!result.ok) return jsonResponse({ error: 'invalid events document', details: result.errors.slice(0, 50) }, { status: 400 });
-  const sha256 = await sha256Hex(JSON.stringify(result.doc));
-  const entry = await putFileEvents(env, planId, result.doc, { sha256 });
-  return jsonResponse({ planId, source: entry.source, events: entry.eventsCount, sha256, version: await getVersion(env) });
+  if (!result.ok) return { response: jsonResponse({ error: 'invalid events document', details: result.errors.slice(0, 50) }, { status: 400 }) };
+  return { doc: result.doc };
 }
 
 export async function handleRefresh(_request, env) {

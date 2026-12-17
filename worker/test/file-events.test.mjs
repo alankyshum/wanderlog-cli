@@ -91,6 +91,47 @@ test('validator accepts the fixture and rejects schema violations', () => {
   assert.ok(validateEventsDocument(FIXTURE, { planId: 'ELSE' }).errors[0].includes('planId'));
 });
 
+test('all-day stay ranges validate and preserve their exclusive end through PUT and feed', async t => {
+  guardFetch(t);
+  const env = testEnv();
+  const doc = clone(FIXTURE);
+  doc.events[0].end_date = '2026-12-07';
+  const result = validateEventsDocument(doc);
+  assert.equal(result.ok, true);
+  assert.equal(result.doc.events[0].end_date, '2026-12-07');
+  assert.equal((await putEvents(env, 'FIXTRIP1', doc)).status, 200);
+  const feed = await (await getFeed(env)).text();
+  assert.match(feed, /DTSTART;VALUE=DATE:20261203\r\nDTEND;VALUE=DATE:20261207\r\n/);
+  assert.deepEqual(fileEventBlocks(feed, 'FIXTRIP1'), fileEventBlocks(renderEventsIcs(result.doc), 'FIXTRIP1'));
+  for (const invalid of ['2026-12-03', '2026-12-02', '2026-02-30', null, 12]) {
+    const bad = clone(doc);
+    bad.events[0].end_date = invalid;
+    assert.equal(validateEventsDocument(bad).ok, false, `bad end_date ${invalid}`);
+    assert.equal((await putEvents(env, 'FIXTRIP1', bad)).status, 400);
+  }
+  const timed = clone(doc);
+  timed.events[1].end_date = '2026-12-07';
+  assert.ok(validateEventsDocument(timed).errors.some(e => e.includes('end_date: not allowed')));
+});
+
+test('authenticated events validation has publish parity and writes no KV', async t => {
+  guardFetch(t);
+  const env = testEnv();
+  const doc = clone(FIXTURE);
+  doc.events[0].end_date = '2026-12-07';
+  const request = (body, token = ADMIN) => new Request('https://calendar.test/wanderlog/api/v1/events/validate', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  assert.equal((await worker.fetch(request(doc, 'wrong'), env)).status, 401);
+  const good = await worker.fetch(request(doc), env);
+  assert.equal(good.status, 200);
+  assert.equal((await good.json()).events, doc.events.length);
+  assert.equal(env.WANDERLOG_KV.store.size, 0);
+  doc.events[0].end_date = doc.events[0].date;
+  assert.equal((await worker.fetch(request(doc), env)).status, 400);
+  assert.equal(env.WANDERLOG_KV.store.size, 0);
+});
+
 test('free and busy flags survive validation and the published feed', async t => {
   guardFetch(t);
   const env = testEnv();
