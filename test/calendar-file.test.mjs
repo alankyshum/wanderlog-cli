@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import worker from '../worker/src/index.mjs';
-import { publish, render } from '../src/calendar-file.mjs';
+import { publish, render, validateRemote } from '../src/calendar-file.mjs';
 import { createCommandDispatcher } from '../src/commands.mjs';
 import { parseArgs } from '../bin/args.mjs';
 
@@ -71,6 +71,20 @@ test('calendar render rejects an invalid events file with a usage error', async 
   await fs.writeFile(file, JSON.stringify(doc));
   await assert.rejects(render({ events: file }), err => err.exitCode === 2 && /\$\.events\[1\]\.tz/.test(err.message));
   await assert.rejects(render({}), err => err.exitCode === 2);
+});
+
+test('calendar validate checks deployed parser without any KV write', async t => {
+  const { env, requests } = useWorker(t);
+  const result = await validateRemote({ events: FIXTURE_FILE });
+  assert.equal(result.valid, true);
+  assert.equal(result.events, 3);
+  assert.match(result.sha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(requests.map(r => `${r.method} ${new URL(r.url).pathname}`),
+    ['POST /wanderlog/api/v1/events/validate']);
+  assert.equal(env.WANDERLOG_KV.store.size, 0);
+  const dispatch = await createCommandDispatcher({ events: FIXTURE_FILE, format: 'json' }).execute('calendar', 'validate', []);
+  assert.equal(dispatch.data.valid, true);
+  assert.equal(env.WANDERLOG_KV.store.size, 0);
 });
 
 test('calendar publish PUTs the events and verifies the feed equals the local render', async t => {

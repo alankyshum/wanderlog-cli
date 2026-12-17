@@ -19,7 +19,7 @@ const UID_TAIL_RE = /^[A-Za-z0-9._-]+$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const LOCAL_DT_RE = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/;
 const DOC_KEYS = new Set(['schema', 'trip_key', 'title', 'events']);
-const EVENT_KEYS = new Set(['uid', 'title', 'all_day', 'busy', 'date', 'start', 'end', 'tz', 'location', 'description']);
+const EVENT_KEYS = new Set(['uid', 'title', 'all_day', 'busy', 'date', 'end_date', 'start', 'end', 'tz', 'location', 'description']);
 const LOCATION_KEYS = new Set(['name', 'address', 'lat', 'lng']);
 
 export function tripEventsKey(planId) {
@@ -80,8 +80,14 @@ function normaliseEvent(event, path, tripKey, seen, err) {
     for (const key of ['start', 'end', 'tz']) if (event[key] !== undefined) err(`${path}.${key}`, 'not allowed when all_day is true');
     if (!isRealDate(event.date)) err(`${path}.date`, 'must be a YYYY-MM-DD date');
     out.date = event.date;
+    if (event.end_date !== undefined) {
+      if (!isRealDate(event.end_date)) err(`${path}.end_date`, 'must be a YYYY-MM-DD date');
+      else if (isRealDate(event.date) && event.end_date <= event.date) err(`${path}.end_date`, 'must be after date');
+      out.end_date = event.end_date;
+    }
   } else if (event.all_day === false) {
     if (event.date !== undefined) err(`${path}.date`, 'not allowed when all_day is false');
+    if (event.end_date !== undefined) err(`${path}.end_date`, 'not allowed when all_day is false');
     const start = parseLocalDateTime(event.start);
     const end = parseLocalDateTime(event.end);
     if (!start) err(`${path}.start`, 'must be a YYYY-MM-DDTHH:MM local time');
@@ -141,7 +147,7 @@ export function fileEventsToIcsEvents(doc) {
       url,
     };
     if (event.all_day) {
-      return { ...common, start: { kind: 'date', date: compact(event.date) }, end: { kind: 'date', date: compact(nextDay(event.date)) } };
+      return { ...common, start: { kind: 'date', date: compact(event.date) }, end: { kind: 'date', date: compact(event.end_date ?? nextDay(event.date)) } };
     }
     return { ...common, start: localToDt(event.start, event.tz), end: localToDt(event.end, event.tz) };
   });

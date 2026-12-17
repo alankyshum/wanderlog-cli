@@ -3,6 +3,7 @@
 // Worker's own modules, so a local render is byte-for-byte what the feed serves
 // (DTSTAMP aside). No Wanderlog request is made here.
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 import { fileEventBlocks, renderEventsIcs, validateEventsDocument } from '../worker/src/file-events.mjs';
 import { adminRequest, resolveSubscriptionPlanId } from './calendar.mjs';
@@ -26,6 +27,17 @@ export async function readEventsFile(file) {
 export async function render(opts = {}) {
   const doc = await readEventsFile(opts.events);
   return renderEventsIcs(doc);
+}
+
+// Test the deployed parser against the exact document without publishing it.
+export async function validateRemote(opts = {}) {
+  const doc = await readEventsFile(opts.events);
+  const expected = createHash('sha256').update(JSON.stringify(doc)).digest('hex');
+  const result = await adminRequest(opts, '/events/validate', { method: 'POST', body: doc });
+  if (result?.valid !== true || result.events !== doc.events.length || result.sha256 !== expected) {
+    throw new CLIError('Remote calendar validation did not match the local document', 7);
+  }
+  return { valid: true, events: result.events, sha256: expected };
 }
 
 // PUT the events, then GET the public feed and require that this trip's VEVENTs

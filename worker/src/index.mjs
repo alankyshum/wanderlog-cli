@@ -7,6 +7,7 @@ import {
   handlePutEvents,
   handlePublicIcs,
   handleRefresh,
+  handleValidateEvents,
   jsonResponse,
 } from './handlers.mjs';
 
@@ -32,6 +33,7 @@ export default {
     if (path === '/wanderlog/api/v1/subscriptions' && method === 'POST') return handleAddSubscription(request, env);
     if (path === '/wanderlog/api/v1/refresh' && method === 'POST') return handleRefresh(request, env);
     if (path === '/wanderlog/api/v1/preview.ics' && method === 'GET') return handlePreviewIcs(request, env);
+    if (path === '/wanderlog/api/v1/events/validate' && method === 'POST') return handleValidateEvents(request);
 
     const eventsMatch = path.match(/^\/wanderlog\/api\/v1\/subscriptions\/([^/]+)\/events$/);
     if (eventsMatch && method === 'PUT') return handlePutEvents(request, env, decodeURIComponent(eventsMatch[1]));
