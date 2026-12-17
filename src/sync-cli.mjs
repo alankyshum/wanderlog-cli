@@ -2,16 +2,17 @@
 // input files, fetching, the version and drift gates, posting one guarded batch, verifying and
 // writing private (0600) output files. The pure logic is in sync.mjs.
 
-import { chmodSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
-import { basename } from 'node:path';
+import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { createClient } from './client.mjs';
 import { applyGuardedOps } from './trips.mjs';
+import { getConfigDir } from './token-store.mjs';
 import {
   AuthExpiredError, AuthRequiredError, ConcurrentChangeError, NotFoundError, TokenCorruptError, UsageError, VerificationError,
 } from './errors.mjs';
 import {
-  EXIT, NATIVE_SECTIONS, SyncExit, TRAVEL_MODES, analyse, assertBatchSchema, blockTypesFor, buildApplyBatch, buildRestoreBatch,
-  redactTripDoc, same, simulate, stableJson, structureErrors, tripPlanOf,
+  EXIT, MAX_MISSING, NATIVE_SECTIONS, SyncExit, TRAVEL_MODES, analyse, assertBatchSchema, blockTypesFor, buildApplyBatch, buildRestoreBatch,
+  redactTripDoc, same, sha, simulate, stableJson, structureErrors, tripPlanOf,
 } from './sync.mjs';
 
 // ---------- files ----------
@@ -223,6 +224,49 @@ function gateDrift(drift, ack) {
   }
 }
 
+// The owner must name every missing block and review the exact plan for this trip, version,
+// desired document and lock. This does not acknowledge drift or any other structural refusal.
+function gateMissing(opts, report, tripKey, version, desired, lock, missing) {
+  if (opts.ackMissingBlocks === undefined) return null;
+  const values = opts.ackMissingBlocks;
+  if (!Array.isArray(values) || !values.length || values.some(v => typeof v !== 'string' || !/^[1-9]\d*$/.test(v) || !Number.isSafeInteger(Number(v)))) {
+    throw new SyncExit(EXIT.usage, '--ack-missing-block requires a positive integer block ID, repeated once per ID');
+  }
+  const ids = values.map(Number);
+  if (!lock || !report || report.trip !== tripKey || report.version !== version ||
+      report.desired_hash !== sha(desired) || report.lock_hash !== sha(lock) ||
+      !same(report.missing_mapped, missing) || missing.length <= MAX_MISSING ||
+      new Set(ids).size !== ids.length || new Set(missing.map(e => e.id)).size !== missing.length ||
+      ids.length !== missing.length || !missing.every(e => Number.isSafeInteger(e.id) && e.id > 0 && ids.includes(e.id))) {
+    throw new SyncExit(EXIT.refused, 'Missing-block acknowledgment does not exactly match the reviewed plan, trip, version, desired, lock and missing IDs; nothing written');
+  }
+  return ids;
+}
+
+// A per-config, per-trip/version exclusive claim also blocks concurrent duplicate invocations.
+// It is retained even on a failed or uncertain post: never automatically retry a consumed approval.
+async function claimMissing(opts, tripKey, version, desired, lock, missing) {
+  let fd;
+  let path;
+  try {
+    const dir = join(await getConfigDir(opts), 'sync-missing-acknowledgments');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    path = join(dir, `${sha([tripKey, version])}.json`);
+    fd = openSync(path, 'wx', 0o600);
+    writeSync(fd, stableJson({ trip_hash: sha(tripKey), version, desired_hash: sha(desired), lock_hash: sha(lock), missing_mapped: missing, claimed_at: new Date().toISOString() }));
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    const dirFd = openSync(dir, 'r');
+    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+  } catch (err) {
+    if (fd !== undefined) closeSync(fd);
+    if (err.code === 'EEXIST') throw new SyncExit(EXIT.refused, 'A missing-block acknowledgment for this trip and version was already consumed; inspect before proceeding');
+    throw new SyncExit(EXIT.guard, `Could not persist missing-block acknowledgment (${err.code ?? err.message}); nothing written to Wanderlog`);
+  }
+  return path;
+}
+
 function landed(desired) {
   const out = structuredClone(desired);
   for (const s of out.sections) {
@@ -283,11 +327,12 @@ export async function syncPlan(opts, tripKey) {
   found.refusals = [...new Set([...found.refusals, ...keyRefusal(doc, tripKey)])].sort();
   if (lock && opts.outReport) {
     const snapshot = !opts.snapshot && opts.outSnapshot ? basename(opts.outSnapshot) : null;
-    writePrivate(opts.outReport, stableJson({ trip: tripKey, version: found.version, snapshot, drift: found.drift }));
+    writePrivate(opts.outReport, stableJson({ trip: tripKey, version: found.version, snapshot, drift: found.drift,
+      missing_mapped: found.missing_mapped, desired_hash: desired ? sha(desired) : null, lock_hash: sha(lock) }));
   }
   const output = {
     version: found.version, op_count: found.op_count, ops: found.ops, drift: found.drift, refusals: found.refusals,
-    hashes: found.hashes, matched: found.matched, resolved: found.resolved,
+    hashes: found.hashes, matched: found.matched, resolved: found.resolved, missing_mapped: found.missing_mapped,
   };
   return { exitCode: found.refusals.length ? EXIT.refused : EXIT.ok, output };
 }
@@ -302,7 +347,9 @@ export async function syncApply(opts, tripKey) {
   const doc = await fetchTripDoc(opts, tripKey);
   const before = tripPlanOf(doc).overallVersion;
   if (before !== expected) throw new SyncExit(EXIT.version, `overallVersion is ${before}, expected ${expected}: the trip changed since sync plan; nothing written`, { expected, found: before });
-  const found = analyse(doc, desired, lock);
+  let found = analyse(doc, desired, lock);
+  const missingAck = gateMissing(opts, ack, tripKey, before, desired, lock, found.missing_mapped);
+  if (missingAck) found = analyse(doc, desired, lock, { ackMissingBlocks: missingAck });
   const refusals = [...new Set([...found.refusals, ...keyRefusal(doc, tripKey)])].sort();
   if (refusals.length) throw new SyncExit(EXIT.refused, `Refused: ${refusals.join('; ')}`, { refusals });
   gateDrift(found.drift, ack);
@@ -311,6 +358,7 @@ export async function syncApply(opts, tripKey) {
   const afterLock = postLock(lock, target);
   let after = doc;
   let components = [];
+  let missingAudit;
   if (found.op_count > 0) {
     const batch = buildApplyBatch(doc, found.desired, lock);
     components = batch.components;
@@ -322,7 +370,13 @@ export async function syncApply(opts, tripKey) {
     if (check.op_count || check.refusals.length) {
       throw new SyncExit(EXIT.refused, 'Refusing a batch that does not reach the desired state when simulated (CLI bug); nothing written', { refusals: check.refusals, ops: check.ops });
     }
+    if (missingAck) missingAudit = await claimMissing(opts, tripKey, before, desired, lock, found.missing_mapped);
     after = await post(opts, tripKey, components, `sync of ${found.op_count} section op(s)`);
+  }
+  if (missingAck && found.op_count === 0) {
+    // A reviewed removal can already match the desired trip; record the one-shot
+    // approval without manufacturing a remote write just to refresh the lock.
+    missingAudit = await claimMissing(opts, tripKey, before, desired, lock, found.missing_mapped);
   }
   return finishVerify(opts, after, {
     before, posted: components.length > 0,
@@ -330,7 +384,8 @@ export async function syncApply(opts, tripKey) {
       const verify = analyse(after, target, afterLock);
       return { ok: verify.op_count === 0 && verify.refusals.length === 0, verify, detail: { ops: verify.ops, refusals: verify.refusals } };
     },
-    output: verify => ({ ops_applied: found.op_count, components: components.length, hashes: verify.hashes, matched: found.matched, resolved: found.resolved }),
+    output: verify => ({ ops_applied: found.op_count, components: components.length, hashes: verify.hashes, matched: found.matched, resolved: found.resolved,
+      ...(missingAudit ? { missing_acknowledgment: { ids: missingAck, audit: missingAudit } } : {}) }),
   });
 }
 
@@ -413,6 +468,7 @@ export function failure(exitCode, message, payload = {}) {
 export async function runSync(opts, subcommand, args) {
   const commands = { plan: syncPlan, apply: syncApply, restore: syncRestore };
   try {
+    if (opts.ackMissingBlocks !== undefined && subcommand !== 'apply') throw new SyncExit(EXIT.usage, '--ack-missing-block is supported only by sync apply');
     const command = commands[subcommand];
     if (!command) throw new SyncExit(EXIT.usage, 'Usage: wlog sync <plan|apply|restore> <tripKey> ... --json');
     const { exitCode, output } = await command(opts, args[0]);

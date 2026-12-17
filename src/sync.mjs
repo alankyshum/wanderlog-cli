@@ -21,7 +21,7 @@ import { validateTripPlanStructure } from './validation.mjs';
 export const SECRET_FIELDS = ['editKey', 'viewKey', 'suggestKey', 'journalKey'];
 export const REDACTED = '[REDACTED]';
 const PLACE_FIELDS = ['name', 'formatted_address', 'place_id'];
-const MAX_MISSING = 3;
+export const MAX_MISSING = 3;
 const PLAN_BLOCKS = ['place', 'note', 'checklist'];
 // Native reservation sections hold one block type each (spike S7 on a throwaway trip).
 const RESERVATION_BLOCKS = { flights: ['flight'], transit: ['train'], rentalCars: ['rentalCar'] };
@@ -362,10 +362,10 @@ export function matchNew(doc, desired, lock) {
 
 // ---------- diff, drift, refusals (contract "Drift classification") ----------
 
-export function analyse(doc, desired = null, lock = null) {
+export function analyse(doc, desired = null, lock = null, { ackMissingBlocks = [] } = {}) {
   const resolution = resolveDesired(doc, desired);
   const { desired: matchedDesired, matched } = matchNew(doc, resolution.desired, lock);
-  const result = analyseCore(doc, matchedDesired, lock);
+  const result = analyseCore(doc, matchedDesired, lock, ackMissingBlocks);
   result.refusals = [...new Set([...result.refusals, ...resolution.refusals])].sort(byString);
   result.matched = matched;
   result.resolved = resolution.resolved;
@@ -373,7 +373,7 @@ export function analyse(doc, desired = null, lock = null) {
   return result;
 }
 
-function analyseCore(doc, desired, lockIn) {
+function analyseCore(doc, desired, lockIn, ackMissingBlocks) {
   const plan = tripPlanOf(doc);
   const raw = rawSectionMap(plan);
   const refusals = [];
@@ -412,8 +412,13 @@ function analyseCore(doc, desired, lockIn) {
     const dDays = dSections.filter(s => s.mode === 'dayPlan').length;
     if (wDays !== dDays) refusals.push(`Wanderlog has ${wDays} day sections, desired has ${dDays}`);
   }
-  const missingMapped = Object.values(entries).filter(e => !wBlocks.has(Number(e.block)));
-  if (missingMapped.length > MAX_MISSING) refusals.push(`${missingMapped.length} mapped blocks are missing (wrong trip or wipe)`);
+  const missingMapped = Object.entries(entries).filter(([, e]) => !wBlocks.has(Number(e.block)))
+    .map(([key, e]) => ({ key, id: Number(e.block) })).sort((a, b) => byString(a.key, b.key));
+  const missingIds = missingMapped.map(e => e.id);
+  const exactAck = missingIds.every(Number.isSafeInteger) && new Set(missingIds).size === missingIds.length &&
+    ackMissingBlocks.length === missingIds.length && new Set(ackMissingBlocks).size === missingIds.length &&
+    missingIds.every(id => ackMissingBlocks.includes(id));
+  if (missingMapped.length > MAX_MISSING && !exactAck) refusals.push(`${missingMapped.length} mapped blocks are missing (wrong trip or wipe)`);
 
   const byBlock = new Map(Object.entries(entries).map(([k, e]) => [Number(e.block), k]));
   const dBlocks = new Map();
@@ -507,7 +512,7 @@ function analyseCore(doc, desired, lockIn) {
     }
   }
   drift.sort((a, b) => byString(a.key, b.key) || byString(a.field, b.field));
-  return { version: plan.overallVersion, ops, op_count: ops.length, drift, refusals: [...new Set(refusals)].sort(byString), hashes };
+  return { version: plan.overallVersion, ops, op_count: ops.length, drift, refusals: [...new Set(refusals)].sort(byString), hashes, missing_mapped: missingMapped };
 }
 
 // ---------- native blocks and the pre-post schema check ----------
