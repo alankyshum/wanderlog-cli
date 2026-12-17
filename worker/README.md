@@ -48,6 +48,7 @@ Admin (`Authorization: Bearer <ADMIN_TOKEN>`):
 - `DELETE /wanderlog/api/v1/subscriptions/:planId`
 - `POST /wanderlog/api/v1/refresh`
 - `GET /wanderlog/api/v1/preview.ics?planId=...`
+- `POST /wanderlog/api/v1/events/validate` — validate an events document without updating KV or the feed
 
 ## CLI subscription
 
