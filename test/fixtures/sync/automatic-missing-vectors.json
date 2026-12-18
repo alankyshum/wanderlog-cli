@@ -1,0 +1,484 @@
+{
+  "drift_no_desired": {
+    "version": 104,
+    "ops": [],
+    "op_count": 0,
+    "drift": [
+      {
+        "key": "admin-checklist",
+        "kind": "changed",
+        "field": "*",
+        "wanderlog": {
+          "id": 300000004,
+          "type": "checklist",
+          "title": "To do before the trip",
+          "items": [
+            {
+              "id": 400000001,
+              "text": {
+                "ops": [
+                  {
+                    "insert": "Buy travel insurance\n"
+                  }
+                ]
+              },
+              "checked": false
+            },
+            {
+              "id": 836869402,
+              "text": {
+                "ops": [
+                  {
+                    "insert": "Order the rail pass\n"
+                  }
+                ]
+              },
+              "checked": false
+            },
+            {
+              "id": 675563351,
+              "text": {
+                "ops": [
+                  {
+                    "insert": "Pack two plug adapters [type F]\n"
+                  }
+                ]
+              },
+              "checked": false
+            }
+          ]
+        },
+        "file": null,
+        "last_hash": "f798b6aca0a5356bc333e81206310547706ddf51d7ceaf6029115d8a03c89a34",
+        "fingerprint": "42fc144b89508f29840d34d8f2ff8f4abec90e27c4511fb89a72b23be8493e27",
+        "section": "list:admin"
+      },
+      {
+        "key": "block:666000001",
+        "kind": "added",
+        "field": "*",
+        "wanderlog": {
+          "id": 666000001,
+          "type": "note",
+          "text": {
+            "ops": [
+              {
+                "insert": "Added in the app\n"
+              }
+            ]
+          }
+        },
+        "file": null,
+        "last_hash": null,
+        "fingerprint": "c95de4aa8f4c5c938ed968f7009d68e59b3c883b9e893486d22d0341ee8e9405",
+        "section": "day:2027-05-11"
+      },
+      {
+        "key": "day:2027-05-11",
+        "kind": "changed",
+        "field": "heading",
+        "wanderlog": "Museums, fado and a nap",
+        "file": null,
+        "last_hash": "90f462ba68410526fce7a6b3b5c4a12d10089e776e1158c20aa18349dc7047c9",
+        "fingerprint": "e3d7d682f7877eee2ac4a812cd05593fdf3a93ff22bcaca647b089dfd938ac13"
+      },
+      {
+        "key": "day:2027-05-11",
+        "kind": "changed",
+        "field": "order",
+        "wanderlog": [
+          300000003,
+          246948441,
+          300000002,
+          886500473,
+          913960813,
+          344004093,
+          666000001
+        ],
+        "file": null,
+        "last_hash": "90f462ba68410526fce7a6b3b5c4a12d10089e776e1158c20aa18349dc7047c9",
+        "fingerprint": "49a3bf4a6c7da37910a74ffc01fb742bb4ec2c500a1a38b33e09bfb718d7e051"
+      },
+      {
+        "key": "day:2027-05-12",
+        "kind": "changed",
+        "field": "heading",
+        "wanderlog": "Fly to Porto",
+        "file": null,
+        "last_hash": "c418796e06093d988458d1686435af8a2fcdd5a05c6801fdbf25dd6d4a929e26",
+        "fingerprint": "2eb1285444b216415b0327ce1005ffcd5eb8a0ad029c5f09ad3dd54cf20e30c9"
+      },
+      {
+        "key": "day:2027-05-12",
+        "kind": "changed",
+        "field": "order",
+        "wanderlog": [
+          952946331,
+          767212583
+        ],
+        "file": null,
+        "last_hash": "c418796e06093d988458d1686435af8a2fcdd5a05c6801fdbf25dd6d4a929e26",
+        "fingerprint": "052df26d10491c1dcc930efd453dd2631fd5063d3ebb2fec9237a0af7c6eecdb"
+      },
+      {
+        "key": "tram-28-ride",
+        "kind": "changed",
+        "field": "*",
+        "wanderlog": {
+          "id": 300000003,
+          "type": "place",
+          "place": {
+            "name": "Tram 28 stop, Martim Moniz",
+            "formatted_address": "Praça Martim Moniz, Lisbon",
+            "geometry": {
+              "location": {
+                "lat": 38.7158,
+                "lng": -9.1357
+              }
+            },
+            "place_id": "synthetic-place-a1"
+          },
+          "text": {
+            "ops": [
+              {
+                "insert": "May 10 · PLANNED\nEdited on the phone.\n"
+              }
+            ]
+          },
+          "startTime": "10:15"
+        },
+        "file": null,
+        "last_hash": "f431558e49e0ec59ee28458848179318e98f1899fe753c8a62f59489e4b1089e",
+        "fingerprint": "9e09c38eed1b9a5597c839e9891b800831f2db11a711860478af01e7febc47d5",
+        "section": "day:2027-05-11"
+      }
+    ],
+    "refusals": [],
+    "hashes": {
+      "entries": {
+        "tram-28-ride": "2097417b1c10a573f5e5401f3053bf32f7a4931d06fcf41b3670fa47b8702730",
+        "alfama-viewpoint": "f4fc2b8db7f0a73c9639bc6a35bfa20b0b0073163d126652bb684e5997b890d9",
+        "tile-museum-visit": "9905404744c8d2ceaaf3fe6645d7ab3ed62d551e91066ec442261020356cea12",
+        "fado-night": "a389bd73c198920e281e1e931025bff946142a9c835ed277e686b392b2d24aae",
+        "pastry-stop": "3e6b2955964bc8646a6485f481a079099ca20d7940b4527360c79c96228102e7",
+        "lisbon-packing": "9d9d575c736e81c885b58a07b1ff9f9972f1f2e4a3abbb39abd11da4c964179e",
+        "douro-cruise": "081fd661df1c1e65df22694d8b483d8f299fa6cb5a93bb5bbaa2ff65983f6a24",
+        "porto-flight": "6cbca44c4be523559077478dc532b6378c6fd2dc321f37ec524bbc8417e6b786",
+        "admin-checklist": "d96e444c49a3f83105dfd9ddf1ec47a4161e6feaee61ebdf13f98170c8849c42",
+        "harbour-inn-stay": "094380c11787f2603820f423b673d2f2e8d0eccd4d22f77f034ebcfa10dd2a13",
+        "old-town-flat-stay": "88124af20d79346479a38f900612cac4074e6bf3e0b77e394cf8a907b341d6bd",
+        "aquarium": "d8d925eff709e03175314f399ad3a543c40ea01025bced2f978fb8f120c8cb4c",
+        "rooftop-bar": "843ac580fbb49b541bdd5e559cc4b1a470aadce39e1e176e0d51f4e7a70ae27e"
+      },
+      "sections": {
+        "day:2027-05-11": "9f4727165cea32a42cdfcec1e3db26c3adcc6f51e349815f1ff4f2d08b5bb461",
+        "day:2027-05-12": "4d1ac440b506b357bdf835d21b4452663cabeba758a0cbe0ed4b2f46b36f6e28",
+        "list:admin": "1bf4a2a4143137a62c2ac643731105fa114268e64dface16d8ed7ce285a9678e",
+        "list:hotels": "e93e6e020fc7dce6fd07b616fab5f11aefab674c30e286939cbbf0ab3b4d2b22",
+        "list:ideas": "ebbf1b80c956b0e207ded2dc36991c5af6899ac09a88a1d4b11e8ee2f980a473",
+        "list:notes": "a11e42bfebaaef15d8812a42778ba1d362fc2f1426b1dbe3912842bdac52105d"
+      }
+    },
+    "matched": {}
+  },
+  "drift_plan": {
+    "version": 104,
+    "ops": [
+      {
+        "op": "replace_blocks",
+        "section": "list:admin",
+        "changed": [
+          "admin-checklist"
+        ],
+        "removed": []
+      },
+      {
+        "op": "set_heading",
+        "section": "day:2027-05-11"
+      },
+      {
+        "op": "replace_blocks",
+        "section": "day:2027-05-11",
+        "changed": [
+          "tram-28-ride"
+        ],
+        "removed": [
+          666000001
+        ]
+      },
+      {
+        "op": "replace_blocks",
+        "section": "day:2027-05-12",
+        "changed": [],
+        "removed": []
+      }
+    ],
+    "op_count": 4,
+    "drift": [
+      {
+        "key": "admin-checklist",
+        "kind": "changed",
+        "field": "items",
+        "wanderlog": [
+          {
+            "id": 400000001,
+            "text": {
+              "ops": [
+                {
+                  "insert": "Buy travel insurance\n"
+                }
+              ]
+            },
+            "checked": false
+          },
+          {
+            "id": 836869402,
+            "text": {
+              "ops": [
+                {
+                  "insert": "Order the rail pass\n"
+                }
+              ]
+            },
+            "checked": false
+          },
+          {
+            "id": 675563351,
+            "text": {
+              "ops": [
+                {
+                  "insert": "Pack two plug adapters [type F]\n"
+                }
+              ]
+            },
+            "checked": false
+          }
+        ],
+        "file": [
+          {
+            "checked": true,
+            "id": 400000001,
+            "text": {
+              "ops": [
+                {
+                  "insert": "Buy travel insurance\n"
+                }
+              ]
+            }
+          },
+          {
+            "checked": false,
+            "id": 836869402,
+            "text": {
+              "ops": [
+                {
+                  "insert": "Order the rail pass\n"
+                }
+              ]
+            }
+          },
+          {
+            "checked": false,
+            "id": 675563351,
+            "text": {
+              "ops": [
+                {
+                  "insert": "Pack two plug adapters [type F]\n"
+                }
+              ]
+            }
+          }
+        ],
+        "last_hash": "f798b6aca0a5356bc333e81206310547706ddf51d7ceaf6029115d8a03c89a34",
+        "fingerprint": "7a38e56f931e3a026f4be4fc5e06cd9fce68e2877048e0d9123791b5b95c129e",
+        "section": "list:admin"
+      },
+      {
+        "key": "block:666000001",
+        "kind": "added",
+        "field": "*",
+        "wanderlog": {
+          "id": 666000001,
+          "type": "note",
+          "text": {
+            "ops": [
+              {
+                "insert": "Added in the app\n"
+              }
+            ]
+          }
+        },
+        "file": null,
+        "last_hash": null,
+        "fingerprint": "c95de4aa8f4c5c938ed968f7009d68e59b3c883b9e893486d22d0341ee8e9405",
+        "section": "day:2027-05-11"
+      },
+      {
+        "key": "day:2027-05-11",
+        "kind": "changed",
+        "field": "heading",
+        "wanderlog": "Museums, fado and a nap",
+        "file": "Museums and fado",
+        "last_hash": "90f462ba68410526fce7a6b3b5c4a12d10089e776e1158c20aa18349dc7047c9",
+        "fingerprint": "e3d7d682f7877eee2ac4a812cd05593fdf3a93ff22bcaca647b089dfd938ac13"
+      },
+      {
+        "key": "day:2027-05-11",
+        "kind": "changed",
+        "field": "order",
+        "wanderlog": [
+          300000003,
+          246948441,
+          300000002,
+          886500473,
+          913960813,
+          344004093,
+          666000001
+        ],
+        "file": [
+          300000003,
+          246948441,
+          300000002,
+          886500473,
+          913960813,
+          344004093
+        ],
+        "last_hash": "90f462ba68410526fce7a6b3b5c4a12d10089e776e1158c20aa18349dc7047c9",
+        "fingerprint": "49a3bf4a6c7da37910a74ffc01fb742bb4ec2c500a1a38b33e09bfb718d7e051"
+      },
+      {
+        "key": "day:2027-05-12",
+        "kind": "changed",
+        "field": "order",
+        "wanderlog": [
+          952946331,
+          767212583
+        ],
+        "file": [
+          767212583,
+          952946331
+        ],
+        "last_hash": "c418796e06093d988458d1686435af8a2fcdd5a05c6801fdbf25dd6d4a929e26",
+        "fingerprint": "052df26d10491c1dcc930efd453dd2631fd5063d3ebb2fec9237a0af7c6eecdb"
+      },
+      {
+        "key": "tram-28-ride",
+        "kind": "changed",
+        "field": "startTime",
+        "wanderlog": "10:15",
+        "file": "09:30",
+        "last_hash": "f431558e49e0ec59ee28458848179318e98f1899fe753c8a62f59489e4b1089e",
+        "fingerprint": "0886eec4a08483ce7560be104c8a01ff7edeb0bacd50630d74bc74bc9f8732cc",
+        "section": "day:2027-05-11"
+      },
+      {
+        "key": "tram-28-ride",
+        "kind": "changed",
+        "field": "text",
+        "wanderlog": {
+          "ops": [
+            {
+              "insert": "May 10 · PLANNED\nEdited on the phone.\n"
+            }
+          ]
+        },
+        "file": {
+          "ops": [
+            {
+              "insert": "May 10 · PLANNED\nBoard at the first stop to get a seat.\n"
+            }
+          ]
+        },
+        "last_hash": "f431558e49e0ec59ee28458848179318e98f1899fe753c8a62f59489e4b1089e",
+        "fingerprint": "1493fc0a54769e1e6d401a6c070ad71903a01a9eb078d15cbaf0aee3cadff2d2",
+        "section": "day:2027-05-11"
+      }
+    ],
+    "refusals": [],
+    "hashes": {
+      "entries": {
+        "tram-28-ride": "2097417b1c10a573f5e5401f3053bf32f7a4931d06fcf41b3670fa47b8702730",
+        "alfama-viewpoint": "f4fc2b8db7f0a73c9639bc6a35bfa20b0b0073163d126652bb684e5997b890d9",
+        "tile-museum-visit": "9905404744c8d2ceaaf3fe6645d7ab3ed62d551e91066ec442261020356cea12",
+        "fado-night": "a389bd73c198920e281e1e931025bff946142a9c835ed277e686b392b2d24aae",
+        "pastry-stop": "3e6b2955964bc8646a6485f481a079099ca20d7940b4527360c79c96228102e7",
+        "lisbon-packing": "9d9d575c736e81c885b58a07b1ff9f9972f1f2e4a3abbb39abd11da4c964179e",
+        "douro-cruise": "081fd661df1c1e65df22694d8b483d8f299fa6cb5a93bb5bbaa2ff65983f6a24",
+        "porto-flight": "6cbca44c4be523559077478dc532b6378c6fd2dc321f37ec524bbc8417e6b786",
+        "admin-checklist": "d96e444c49a3f83105dfd9ddf1ec47a4161e6feaee61ebdf13f98170c8849c42",
+        "harbour-inn-stay": "094380c11787f2603820f423b673d2f2e8d0eccd4d22f77f034ebcfa10dd2a13",
+        "old-town-flat-stay": "88124af20d79346479a38f900612cac4074e6bf3e0b77e394cf8a907b341d6bd",
+        "aquarium": "d8d925eff709e03175314f399ad3a543c40ea01025bced2f978fb8f120c8cb4c",
+        "rooftop-bar": "843ac580fbb49b541bdd5e559cc4b1a470aadce39e1e176e0d51f4e7a70ae27e"
+      },
+      "sections": {
+        "day:2027-05-11": "9f4727165cea32a42cdfcec1e3db26c3adcc6f51e349815f1ff4f2d08b5bb461",
+        "day:2027-05-12": "4d1ac440b506b357bdf835d21b4452663cabeba758a0cbe0ed4b2f46b36f6e28",
+        "list:admin": "1bf4a2a4143137a62c2ac643731105fa114268e64dface16d8ed7ce285a9678e",
+        "list:hotels": "e93e6e020fc7dce6fd07b616fab5f11aefab674c30e286939cbbf0ab3b4d2b22",
+        "list:ideas": "ebbf1b80c956b0e207ded2dc36991c5af6899ac09a88a1d4b11e8ee2f980a473",
+        "list:notes": "a11e42bfebaaef15d8812a42778ba1d362fc2f1426b1dbe3912842bdac52105d"
+      }
+    },
+    "matched": {}
+  },
+  "refuse_missing_section": {
+    "version": 101,
+    "ops": [],
+    "op_count": 0,
+    "drift": [],
+    "refusals": [
+      "locked section list:admin is missing in Wanderlog"
+    ],
+    "hashes": {
+      "entries": {
+        "tram-28-ride": "f431558e49e0ec59ee28458848179318e98f1899fe753c8a62f59489e4b1089e",
+        "alfama-viewpoint": "f4fc2b8db7f0a73c9639bc6a35bfa20b0b0073163d126652bb684e5997b890d9",
+        "tile-museum-visit": "9905404744c8d2ceaaf3fe6645d7ab3ed62d551e91066ec442261020356cea12",
+        "fado-night": "a389bd73c198920e281e1e931025bff946142a9c835ed277e686b392b2d24aae",
+        "pastry-stop": "3e6b2955964bc8646a6485f481a079099ca20d7940b4527360c79c96228102e7",
+        "lisbon-packing": "9d9d575c736e81c885b58a07b1ff9f9972f1f2e4a3abbb39abd11da4c964179e",
+        "porto-flight": "6cbca44c4be523559077478dc532b6378c6fd2dc321f37ec524bbc8417e6b786",
+        "ribeira-walk": "89b1fb81078d3ec19f067cf46b438d1a8ae053e72e477e023d6ea1e7321a325b",
+        "douro-cruise": "081fd661df1c1e65df22694d8b483d8f299fa6cb5a93bb5bbaa2ff65983f6a24",
+        "harbour-inn-stay": "094380c11787f2603820f423b673d2f2e8d0eccd4d22f77f034ebcfa10dd2a13",
+        "old-town-flat-stay": "88124af20d79346479a38f900612cac4074e6bf3e0b77e394cf8a907b341d6bd",
+        "aquarium": "d8d925eff709e03175314f399ad3a543c40ea01025bced2f978fb8f120c8cb4c",
+        "rooftop-bar": "843ac580fbb49b541bdd5e559cc4b1a470aadce39e1e176e0d51f4e7a70ae27e"
+      },
+      "sections": {
+        "day:2027-05-11": "90f462ba68410526fce7a6b3b5c4a12d10089e776e1158c20aa18349dc7047c9",
+        "day:2027-05-12": "c418796e06093d988458d1686435af8a2fcdd5a05c6801fdbf25dd6d4a929e26",
+        "list:hotels": "e93e6e020fc7dce6fd07b616fab5f11aefab674c30e286939cbbf0ab3b4d2b22",
+        "list:ideas": "ebbf1b80c956b0e207ded2dc36991c5af6899ac09a88a1d4b11e8ee2f980a473",
+        "list:notes": "a11e42bfebaaef15d8812a42778ba1d362fc2f1426b1dbe3912842bdac52105d"
+      }
+    },
+    "matched": {}
+  },
+  "refuse_wiped": {
+    "version": 101,
+    "ops": [],
+    "op_count": 0,
+    "drift": [],
+    "refusals": [
+      "wipe tripwire: 11 of 14 mapped blocks are missing"
+    ],
+    "hashes": {
+      "entries": {
+        "admin-checklist": "f798b6aca0a5356bc333e81206310547706ddf51d7ceaf6029115d8a03c89a34",
+        "aquarium": "d8d925eff709e03175314f399ad3a543c40ea01025bced2f978fb8f120c8cb4c",
+        "rooftop-bar": "843ac580fbb49b541bdd5e559cc4b1a470aadce39e1e176e0d51f4e7a70ae27e"
+      },
+      "sections": {
+        "day:2027-05-11": "25d80a0e049c1e8f2f9bf0f06ddcb64f26b27bc31a643b5f83c2c65fd68b4bf3",
+        "day:2027-05-12": "72a97a4c251bfb35972e029cc3a21c92662e54374353da0e4b3f47d1a9d28552",
+        "list:admin": "1bf4a2a4143137a62c2ac643731105fa114268e64dface16d8ed7ce285a9678e",
+        "list:hotels": "44fa6dc1060593a7e116d36c566f81b961a46c26841255d9d117f6904ae8a360",
+        "list:ideas": "ebbf1b80c956b0e207ded2dc36991c5af6899ac09a88a1d4b11e8ee2f980a473",
+        "list:notes": "a11e42bfebaaef15d8812a42778ba1d362fc2f1426b1dbe3912842bdac52105d"
+      }
+    },
+    "matched": {}
+  }
+}
