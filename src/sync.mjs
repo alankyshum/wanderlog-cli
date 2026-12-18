@@ -21,7 +21,6 @@ import { validateTripPlanStructure } from './validation.mjs';
 export const SECRET_FIELDS = ['editKey', 'viewKey', 'suggestKey', 'journalKey'];
 export const REDACTED = '[REDACTED]';
 const PLACE_FIELDS = ['name', 'formatted_address', 'place_id'];
-export const MAX_MISSING = 3;
 const PLAN_BLOCKS = ['place', 'note', 'checklist'];
 // Native reservation sections hold one block type each (spike S7 on a throwaway trip).
 const RESERVATION_BLOCKS = { flights: ['flight'], transit: ['train'], rentalCars: ['rentalCar'] };
@@ -362,18 +361,19 @@ export function matchNew(doc, desired, lock) {
 
 // ---------- diff, drift, refusals (contract "Drift classification") ----------
 
-export function analyse(doc, desired = null, lock = null, { ackMissingBlocks = [] } = {}) {
+export function analyse(doc, desired = null, lock = null) {
   const resolution = resolveDesired(doc, desired);
   const { desired: matchedDesired, matched } = matchNew(doc, resolution.desired, lock);
-  const result = analyseCore(doc, matchedDesired, lock, ackMissingBlocks);
+  const result = analyseCore(doc, matchedDesired, lock);
   result.refusals = [...new Set([...result.refusals, ...resolution.refusals])].sort(byString);
   result.matched = matched;
   result.resolved = resolution.resolved;
-  result.desired = matchedDesired;
+  result.desired = result.effectiveDesired;
+  delete result.effectiveDesired;
   return result;
 }
 
-function analyseCore(doc, desired, lockIn, ackMissingBlocks) {
+function analyseCore(doc, desired, lockIn) {
   const plan = tripPlanOf(doc);
   const raw = rawSectionMap(plan);
   const refusals = [];
@@ -386,7 +386,7 @@ function analyseCore(doc, desired, lockIn, ackMissingBlocks) {
   const locked = lock.sections || {};
   const entries = lock.entries || {};
   const managed = new Set(Object.values(locked).map(Number));
-  const dSections = desired?.sections || [];
+  let dSections = desired?.sections || [];
   for (const s of dSections) if (s.id && !s.new) managed.add(s.id);
 
   const wBlocks = new Map();
@@ -414,11 +414,19 @@ function analyseCore(doc, desired, lockIn, ackMissingBlocks) {
   }
   const missingMapped = Object.entries(entries).filter(([, e]) => !wBlocks.has(Number(e.block)))
     .map(([key, e]) => ({ key, id: Number(e.block) })).sort((a, b) => byString(a.key, b.key));
-  const missingIds = missingMapped.map(e => e.id);
-  const exactAck = missingIds.every(Number.isSafeInteger) && new Set(missingIds).size === missingIds.length &&
-    ackMissingBlocks.length === missingIds.length && new Set(ackMissingBlocks).size === missingIds.length &&
-    missingIds.every(id => ackMissingBlocks.includes(id));
-  if (missingMapped.length > MAX_MISSING && !exactAck) refusals.push(`${missingMapped.length} mapped blocks are missing (wrong trip or wipe)`);
+  const mappedCount = Object.keys(entries).length;
+  const reason = mappedCount >= 2 && missingMapped.length * 2 > mappedCount
+    ? `${missingMapped.length} of ${mappedCount} mapped blocks are missing` : null;
+  const tripwire = { tripped: reason !== null, reason, missing_count: missingMapped.length, mapped_count: mappedCount };
+  if (reason) refusals.push(`wipe tripwire: ${reason}`);
+  // A missing mapped identity is a remote deletion, not a request to recreate it.
+  const missingKeys = new Set(missingMapped.map(e => e.key));
+  const missingIds = new Set(missingMapped.map(e => e.id));
+  if (desired) {
+    desired = clone(desired);
+    for (const section of desired.sections) section.blocks = section.blocks.filter(b => !missingKeys.has(b.key) && !missingIds.has(b.id));
+    dSections = desired.sections;
+  }
 
   const byBlock = new Map(Object.entries(entries).map(([k, e]) => [Number(e.block), k]));
   const dBlocks = new Map();
@@ -478,8 +486,6 @@ function analyseCore(doc, desired, lockIn, ackMissingBlocks) {
       const found = wBlocks.get(Number(entry.block));
       const sectionKey = found ? keyOfSection.get(found[0]) : null;
       if (!found) {
-        if (desired && d === null) continue; // removed in the file and in the app
-        item(key, 'missing', '*', null, d, entry.hash);
         continue;
       }
       const w = found[1];
@@ -512,7 +518,7 @@ function analyseCore(doc, desired, lockIn, ackMissingBlocks) {
     }
   }
   drift.sort((a, b) => byString(a.key, b.key) || byString(a.field, b.field));
-  return { version: plan.overallVersion, ops, op_count: ops.length, drift, refusals: [...new Set(refusals)].sort(byString), hashes, missing_mapped: missingMapped };
+  return { version: plan.overallVersion, ops, op_count: ops.length, drift, refusals: [...new Set(refusals)].sort(byString), hashes, missing_mapped: missingMapped, tripwire, effectiveDesired: desired };
 }
 
 // ---------- native blocks and the pre-post schema check ----------

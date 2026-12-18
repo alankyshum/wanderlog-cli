@@ -17,6 +17,8 @@ import { deleteTrip } from '../src/trips.mjs';
 const FIX = new URL('./fixtures/sync/', import.meta.url);
 const load = name => JSON.parse(readFileSync(new URL(name, FIX), 'utf8'));
 const V = load('vectors.json');
+// These four expectations intentionally supersede the legacy approval/recreate policy.
+const AUTOMATIC = load('automatic-missing-vectors.json');
 const DESIRED = load('desired-alpha.json');
 const LOCK = load('lock-alpha.json');
 const TRIP = 'alphatripkey0001';
@@ -77,7 +79,7 @@ function fakeServer(t, doc, hooks = {}) {
 
 const withoutMeta = result => {
   // missing_mapped is an additive review field not present in the legacy vectors.
-  const { desired, resolved, missing_mapped, ...rest } = result;
+  const { desired, resolved, missing_mapped, tripwire, ...rest } = result;
   return rest;
 };
 const docOf = name => V.docs[name];
@@ -145,16 +147,17 @@ for (const [name, vector] of Object.entries(V.vectors)) {
       for (const s of desired.sections) s.new = false;
     }
     const got = withoutMeta(analyse(docOf(vector.doc), desired, lockOf(vector.lock)));
+    const expected = AUTOMATIC[name] ?? vector.expected;
     if (name === 'verify_after_apply') {
       // Blocks that already sit in Wanderlog under their own id are landed writes, not matches.
-      const moved = Object.fromEntries(Object.entries(vector.expected.matched).filter(([key, m]) => {
+      const moved = Object.fromEntries(Object.entries(expected.matched).filter(([key, m]) => {
         const block = desired.sections.flatMap(s => s.blocks).find(b => b.key === key);
         return block.id !== m.id;
       }));
       assert.deepEqual(got.matched, moved);
-      assert.equal(canon({ ...got, matched: null }), canon({ ...vector.expected, matched: null }));
+      assert.equal(canon({ ...got, matched: null }), canon({ ...expected, matched: null }));
     } else {
-      assert.equal(canon(got), canon(vector.expected));
+      assert.equal(canon(got), canon(expected));
     }
   });
 }
@@ -168,7 +171,7 @@ test('plan output is deterministic: two runs on one snapshot give the same bytes
   assert.equal(a, b);
   const parsed = JSON.parse(a);
   assert.equal(parsed.op_count, V.vectors.drift_plan.expected.op_count);
-  assert.equal(parsed.drift.length, 8);
+  assert.equal(parsed.drift.length, 7);
 });
 
 test('plan with --snapshot writes the drift report and exits 3 on refusals with the result on stdout', async () => {
@@ -186,175 +189,129 @@ test('plan with --snapshot writes the drift report and exits 3 on refusals with 
   assert.equal(statSync(report).mode & 0o777, 0o600);
 });
 
-test('reviewed missing IDs are exact, version-bound, audited and one-shot even without a remote write', async t => {
-  const server = fakeServer(t, docOf('after'));
-  const dir = tmp();
-  const lock = clone(V.lock2);
-  for (let i = 1; i <= 4; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
-  const f = files(dir, { desired: V.desired2, lock });
-  const report = join(dir, 'review.json');
-  const plan = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
-  assert.equal(plan.exitCode, EXIT.refused);
-  assert.deepEqual(plan.output.missing_mapped.map(row => row.id), [990000001, 990000002, 990000003, 990000004]);
-  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
-    expectVersion: String(plan.output.version), ackDrift: report };
-  const ids = plan.output.missing_mapped.map(row => String(row.id));
-  const unacknowledged = await runSync(base, 'apply', [TRIP]);
-  assert.equal(unacknowledged.exitCode, EXIT.refused);
-  assert.match(JSON.parse(unacknowledged.rawOutput).error.message, /mapped blocks are missing/);
-  const partial = await runSync({ ...base, ackMissingBlocks: ids.slice(0, 3) }, 'apply', [TRIP]);
-  assert.equal(partial.exitCode, EXIT.refused);
-  const duplicate = await runSync({ ...base, ackMissingBlocks: [ids[0], ids[1], ids[2], ids[2]] }, 'apply', [TRIP]);
-  assert.equal(duplicate.exitCode, EXIT.refused);
-  const wrongVersion = await runSync({ ...base, expectVersion: '1', ackMissingBlocks: ids }, 'apply', [TRIP]);
-  assert.equal(wrongVersion.exitCode, EXIT.version);
-  const preview = await runSync({ ...base, ackMissingBlocks: ids }, 'plan', [TRIP]);
-  assert.equal(preview.exitCode, EXIT.ok);
-  assert.equal(JSON.parse(preview.rawOutput).op_count, 0);
-  assert.deepEqual(JSON.parse(preview.rawOutput).refusals, []);
-  assert.equal(existsSync(base.configDir), false);
-  const accepted = await syncApply({ ...base, ackMissingBlocks: ids }, TRIP);
-  assert.equal(accepted.exitCode, EXIT.ok);
-  assert.equal(accepted.output.ops_applied, 0);
-  const audit = accepted.output.missing_acknowledgment.audit;
-  assert.equal(statSync(audit).mode & 0o777, 0o600);
-  assert.deepEqual(JSON.parse(readFileSync(audit, 'utf8')).missing_mapped, plan.output.missing_mapped);
-  const replay = await runSync({ ...base, ackMissingBlocks: ids }, 'apply', [TRIP]);
-  assert.equal(replay.exitCode, EXIT.refused);
-  assert.match(JSON.parse(replay.rawOutput).error.message, /already consumed/);
+test('missing mapped blocks below and at 50% are dropped without recreation or drift', async t => {
+  for (const count of [1, 4, 7]) {
+    const doc = clone(docOf('after'));
+    const missing = Object.entries(V.lock2.entries).slice(0, count);
+    const ids = new Set(missing.map(([, entry]) => entry.block));
+    for (const section of doc.tripPlan.itinerary.sections) section.blocks = section.blocks.filter(b => !ids.has(b.id));
+    const server = fakeServer(t, doc);
+    const dir = tmp();
+    const f = files(dir, { desired: V.desired2, lock: V.lock2 });
+    const plan = await syncPlan({ ...opts, desired: f.desired, last: f.lock }, TRIP);
+    assert.equal(plan.exitCode, EXIT.ok);
+    assert.deepEqual(plan.output.tripwire, { tripped: false, reason: null, missing_count: count, mapped_count: 14 });
+    assert.deepEqual(new Set(plan.output.missing_mapped.map(row => row.id)), ids);
+    assert.equal(plan.output.op_count, 0);
+    assert.deepEqual(plan.output.drift, []);
+    const applied = await syncApply({ ...opts, desired: f.desired, last: f.lock, expectVersion: '101' }, TRIP);
+    assert.equal(applied.exitCode, EXIT.ok);
+    assert.equal(applied.output.ops_applied, 0);
+    assert.deepEqual(applied.output.tripwire, plan.output.tripwire);
+    assert.deepEqual(applied.output.missing_mapped, plan.output.missing_mapped);
+    for (const [key] of missing) assert.equal(Object.hasOwn(applied.output.hashes.entries, key), false);
+    assert.equal(server.posts.length, 0);
+  }
+});
+
+test('greater than half missing trips the wipe guard even with deprecated acknowledgment', async t => {
+  const server = fakeServer(t, docOf('refuse_wiped'));
+  const f = files(tmp(), { desired: V.desired2, lock: V.lock2 });
+  const base = { ...opts, desired: f.desired, last: f.lock, expectVersion: '101' };
+  for (const ackMissingBlocks of [undefined, ['1', '1', 'nonsense']]) {
+    const result = await runSync({ ...base, ackMissingBlocks }, 'apply', [TRIP]);
+    assert.equal(result.exitCode, EXIT.refused);
+    const out = JSON.parse(result.rawOutput);
+    assert.deepEqual(out.tripwire, { tripped: true, reason: '11 of 14 mapped blocks are missing', missing_count: 11, mapped_count: 14 });
+    assert.ok(out.refusals.some(s => s.startsWith('wipe tripwire:')));
+    assert.equal(out.missing_mapped.length, 11);
+  }
   assert.equal(server.posts.length, 0);
 });
 
-test('reviewed plan uses apply gates without posts, output files or consuming its one-shot claim', async t => {
-  const server = fakeServer(t, docOf('after'));
-  const dir = tmp();
-  const lock = clone(V.lock2);
-  for (let i = 1; i <= 5; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
+test('percentage guard requires at least two mappings and is strict above half', () => {
+  const [a, b] = Object.entries(V.lock2.entries);
+  const missing = { block: 999999991, hash: 'old' };
+  const lock = entries => ({ ...V.lock2, entries });
+  const single = analyse(docOf('after'), V.desired2, lock({ [a[0]]: missing }));
+  assert.deepEqual(single.tripwire, { tripped: false, reason: null, missing_count: 1, mapped_count: 1 });
+  const half = analyse(docOf('after'), V.desired2, lock({ [a[0]]: missing, [b[0]]: b[1] }));
+  assert.deepEqual(half.tripwire, { tripped: false, reason: null, missing_count: 1, mapped_count: 2 });
+  const all = analyse(docOf('after'), V.desired2, lock({ [a[0]]: missing, [b[0]]: { block: 999999992, hash: 'old' } }));
+  assert.deepEqual(all.tripwire, { tripped: true, reason: '2 of 2 mapped blocks are missing', missing_count: 2, mapped_count: 2 });
+});
+
+test('an unrelated write never recreates missing mapped blocks', async t => {
+  const doc = clone(docOf('after'));
+  const [key, entry] = Object.entries(V.lock2.entries)[0];
+  for (const section of doc.tripPlan.itinerary.sections) section.blocks = section.blocks.filter(b => b.id !== entry.block);
+  const server = fakeServer(t, doc);
   const desired = clone(V.desired2);
   desired.sections.find(s => s.key === 'day:2027-05-11').heading += ' updated';
-  const f = files(dir, { desired, lock });
-  const report = join(dir, 'review.json');
-  const initial = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
-  assert.equal(initial.exitCode, EXIT.refused);
-  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
-    expectVersion: String(initial.output.version), ackDrift: report,
-    ackMissingBlocks: initial.output.missing_mapped.map(row => String(row.id)) };
-  const preview = await runSync(base, 'plan', [TRIP]);
-  assert.equal(preview.exitCode, EXIT.ok);
-  const output = JSON.parse(preview.rawOutput);
-  assert.deepEqual(output.refusals, []);
-  assert.equal(output.op_count, 1);
-  assert.deepEqual(output.ops, initial.output.ops);
-  assert.equal(existsSync(base.configDir), false);
-  assert.equal(server.posts.length, 0);
-  const parsed = parseArgs(['sync', 'plan', TRIP, '--desired', f.desired, '--last', f.lock,
-    '--expect-version', base.expectVersion, '--ack-drift', report,
-    ...base.ackMissingBlocks.flatMap(id => ['--ack-missing-block', id]), '--json']);
-  const tokenFile = files(dir, { token: { version: 1, baseUrl: 'https://wanderlog.com', createdAt: 'test', updatedAt: 'test',
-    cookies: [{ ...opts.cookies[0], domain: 'wanderlog.com', path: '/' }] } }).token;
-  const dispatched = await createCommandDispatcher({ ...opts, ...parsed.options, tokenFile, configDir: base.configDir })
-    .execute(parsed.command, parsed.subcommand, parsed.args);
-  assert.equal(dispatched.exitCode, EXIT.ok, dispatched.rawOutput);
-  assert.equal(JSON.parse(dispatched.rawOutput).op_count, 1);
-  assert.equal(existsSync(base.configDir), false);
-  assert.equal((await runSync(base, 'plan', [TRIP])).exitCode, EXIT.ok);
-  const apply = await syncApply(base, TRIP);
-  assert.equal(apply.exitCode, EXIT.ok);
+  const f = files(tmp(), { desired, lock: V.lock2 });
+  const result = await syncApply({ ...opts, desired: f.desired, last: f.lock, expectVersion: '101' }, TRIP);
+  assert.equal(result.exitCode, EXIT.ok);
   assert.equal(server.posts.length, 1);
-  // Restore the version to prove that a consumed claim itself refuses another preview.
-  server.doc = clone(docOf('after'));
-  const consumed = await runSync(base, 'plan', [TRIP]);
-  assert.equal(consumed.exitCode, EXIT.refused);
-  assert.match(JSON.parse(consumed.rawOutput).error.message, /already consumed/);
+  assert.equal(server.doc.tripPlan.itinerary.sections.flatMap(s => s.blocks).some(b => b.id === entry.block), false);
+  assert.equal(Object.hasOwn(result.output.hashes.entries, key), false);
 });
 
-test('reviewed plan fails closed on every bound input, drift and independent refusal', async t => {
-  const server = fakeServer(t, docOf('after'));
-  const dir = tmp();
-  const lock = clone(V.lock2);
-  for (let i = 1; i <= 5; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
-  const f = files(dir, { desired: V.desired2, lock });
-  const report = join(dir, 'review.json');
-  const initial = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
-  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
-    expectVersion: String(initial.output.version), ackDrift: report,
-    ackMissingBlocks: initial.output.missing_mapped.map(row => String(row.id)) };
-  const badDesired = clone(V.desired2); badDesired.sections[0].heading += ' changed';
-  const badLock = clone(lock); badLock.entries.extra = { block: 123, hash: 'old' };
-  const badReport = JSON.parse(readFileSync(report, 'utf8')); badReport.trip = 'wrongtrip';
-  const badVersionReport = JSON.parse(readFileSync(report, 'utf8')); badVersionReport.version++;
-  const badMissingReport = JSON.parse(readFileSync(report, 'utf8')); badMissingReport.missing_mapped[0].key = 'wrong';
-  const changed = files(dir, { badDesired, badLock, badReport, badVersionReport, badMissingReport });
-  for (const [options, code] of [
-    [{ ackMissingBlocks: base.ackMissingBlocks.slice(1) }, EXIT.refused],
-    [{ ackMissingBlocks: [...base.ackMissingBlocks.slice(0, 4), base.ackMissingBlocks[0]] }, EXIT.refused],
-    [{ expectVersion: '1' }, EXIT.version],
-    [{ desired: changed.badDesired }, EXIT.refused], [{ last: changed.badLock }, EXIT.refused],
-    [{ ackDrift: changed.badReport }, EXIT.usage], [{ ackDrift: changed.badVersionReport }, EXIT.refused],
-    [{ ackDrift: changed.badMissingReport }, EXIT.refused],
-    [{ ackDrift: undefined }, EXIT.usage], [{ last: undefined }, EXIT.usage],
-    [{ snapshot: 'unused' }, EXIT.usage], [{ outReport: join(dir, 'unexpected') }, EXIT.usage],
-    [{ outSnapshot: join(dir, 'unexpected') }, EXIT.usage],
-  ]) assert.equal((await runSync({ ...base, ...options }, 'plan', [TRIP])).exitCode, code, JSON.stringify(options));
-  assert.equal((await runSync({ ...base, ackMissingBlocks: undefined }, 'plan', [TRIP])).exitCode, EXIT.usage);
-  const unacked = JSON.parse(readFileSync(report, 'utf8')); unacked.drift = [];
-  // Inject a drift fingerprint without changing the report's other bindings.
-  server.doc.tripPlan.itinerary.sections[0].heading += ' drift';
-  const unackedPath = files(dir, { unacked }).unacked;
-  assert.equal((await runSync({ ...base, ackDrift: unackedPath }, 'plan', [TRIP])).exitCode, EXIT.drift);
-  server.doc = clone(docOf('after'));
-  server.doc.tripPlan.key = 'anothertrip';
-  assert.equal((await runSync(base, 'plan', [TRIP])).exitCode, EXIT.refused);
-  server.doc = clone(docOf('after'));
-  server.doc.tripPlan.itinerary.sections.push(clone(server.doc.tripPlan.itinerary.sections[0]));
-  assert.equal((await runSync(base, 'plan', [TRIP])).exitCode, EXIT.refused);
-  assert.equal(server.posts.length, 0);
-  assert.equal(existsSync(base.configDir), false);
-});
-
-test('missing acknowledgment refuses changed desired and never bypasses other structural guards', async t => {
+test('a renamed missing mapped block is not recreated, even during an unrelated write', async t => {
   const doc = clone(docOf('after'));
+  const [key, entry] = Object.entries(V.lock2.entries)[0];
+  for (const section of doc.tripPlan.itinerary.sections) section.blocks = section.blocks.filter(b => b.id !== entry.block);
   const server = fakeServer(t, doc);
+  const desired = clone(V.desired2);
+  const block = desired.sections.flatMap(s => s.blocks).find(b => b.id === entry.block);
+  assert.equal(block.key, key);
+  block.key = `${key}-renamed`;
+  desired.sections.find(s => s.key === 'day:2027-05-11').heading += ' updated';
+  const f = files(tmp(), { desired, lock: V.lock2 });
+  const base = { ...opts, desired: f.desired, last: f.lock };
+  const plan = await syncPlan(base, TRIP);
+  assert.equal(plan.exitCode, EXIT.ok);
+  assert.deepEqual(plan.output.tripwire, { tripped: false, reason: null, missing_count: 1, mapped_count: 14 });
+  assert.deepEqual(plan.output.missing_mapped, [{ key, id: entry.block }]);
+  assert.equal(plan.output.ops.some(op => op.op === 'replace_blocks' || op.op === 'insert_section'), false);
+  const applied = await syncApply({ ...base, expectVersion: '101' }, TRIP);
+  assert.equal(applied.exitCode, EXIT.ok);
+  assert.equal(server.posts.length, 1);
+  assert.equal(server.doc.tripPlan.itinerary.sections.flatMap(s => s.blocks).some(b => b.id === entry.block), false);
+});
+
+test('trip identity mismatch trips guard in plan and apply without posting', async t => {
+  const server = fakeServer(t, docOf('after'));
   const dir = tmp();
-  const lock = clone(V.lock2);
-  for (let i = 1; i <= 4; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
-  const f = files(dir, { desired: V.desired2, lock });
-  const report = join(dir, 'review.json');
-  const plan = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
-  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
-    expectVersion: String(plan.output.version), ackDrift: report,
-    ackMissingBlocks: plan.output.missing_mapped.map(row => String(row.id)) };
-  const changed = clone(V.desired2);
-  changed.sections[0].heading += ' changed';
-  const changedFiles = files(dir, { changed });
-  assert.equal((await runSync({ ...base, desired: changedFiles.changed }, 'apply', [TRIP])).exitCode, EXIT.refused);
-  // An unrelated duplicate section remains a refusal even with the reviewed IDs.
-  server.doc.tripPlan.itinerary.sections.push(clone(server.doc.tripPlan.itinerary.sections[0]));
-  assert.equal((await runSync(base, 'apply', [TRIP])).exitCode, EXIT.refused);
+  for (const [desired, lock, mutateDoc] of [
+    [V.desired2, V.lock2, true],
+    [{ ...V.desired2, trip_key: 'another' }, V.lock2, false],
+    [V.desired2, { ...V.lock2, wanderlog_trip_id: 'another' }, false],
+    [V.desired2, { ...V.lock2, trip: 'another-slug' }, false],
+  ]) {
+    server.doc = clone(docOf('after'));
+    if (mutateDoc) server.doc.tripPlan.key = 'another';
+    const f = files(dir, { desired, lock });
+    const plan = await runSync({ ...opts, desired: f.desired, last: f.lock }, 'plan', [TRIP]);
+    assert.equal(plan.exitCode, EXIT.refused);
+    assert.equal(JSON.parse(plan.rawOutput).tripwire.tripped, true);
+    assert.ok(JSON.parse(plan.rawOutput).refusals.some(s => s.startsWith('wipe tripwire:')));
+    const apply = await runSync({ ...opts, desired: f.desired, last: f.lock, expectVersion: '101' }, 'apply', [TRIP]);
+    assert.equal(apply.exitCode, EXIT.refused);
+    assert.equal(JSON.parse(apply.rawOutput).tripwire.tripped, true);
+  }
   assert.equal(server.posts.length, 0);
 });
 
-test('reviewed missing mappings are claimed before one guarded write', async t => {
+test('deprecated ack flag parses and does not change plan or apply', async t => {
   const server = fakeServer(t, docOf('after'));
-  const dir = tmp();
-  const lock = clone(V.lock2);
-  for (let i = 1; i <= 4; i++) lock.entries[`removed-${i}`] = { block: 990000000 + i, hash: 'old' };
-  const desired = clone(V.desired2);
-  const section = desired.sections.find(s => s.key === 'day:2027-05-11');
-  section.heading += ' updated';
-  const f = files(dir, { desired, lock });
-  const report = join(dir, 'review.json');
-  const plan = await syncPlan({ ...opts, desired: f.desired, last: f.lock, outReport: report }, TRIP);
-  assert.equal(plan.exitCode, EXIT.refused);
-  const ids = plan.output.missing_mapped.map(row => String(row.id));
-  const base = { ...opts, configDir: join(dir, 'config'), desired: f.desired, last: f.lock,
-    expectVersion: String(plan.output.version), ackDrift: report, ackMissingBlocks: ids };
-  const applied = await syncApply(base, TRIP);
-  assert.equal(applied.exitCode, EXIT.ok);
-  assert.equal(applied.output.verified, true);
-  assert.equal(applied.output.ops_applied, 1);
-  assert.equal(server.posts.length, 1);
-  assert.ok(statSync(applied.output.missing_acknowledgment.audit).isFile());
+  const f = files(tmp(), { desired: V.desired2, lock: V.lock2 });
+  const parsed = parseArgs(['sync', 'plan', TRIP, '--ack-missing-block', 'bad', '--json']);
+  assert.deepEqual(parsed.options.ackMissingBlocks, ['bad']);
+  const base = { ...opts, desired: f.desired, last: f.lock };
+  assert.deepEqual((await syncPlan(base, TRIP)).output, (await syncPlan({ ...base, ackMissingBlocks: ['bad'] }, TRIP)).output);
+  const result = await syncApply({ ...base, expectVersion: '101', ackMissingBlocks: ['bad'] }, TRIP);
+  assert.equal(result.exitCode, EXIT.ok);
+  assert.equal(server.posts.length, 0);
 });
 
 test('plan refuses a snapshot of another trip', async () => {
@@ -476,6 +433,30 @@ test('apply exits 10 on drift missing from --ack-drift, and proceeds once every 
   assert.equal(after.op_count, 0);
 });
 
+test('unacknowledged drift reports missing mappings and tripwire for apply and reviewed preview', async t => {
+  const doc = clone(docOf('after'));
+  const [key, entry] = Object.entries(V.lock2.entries)[0];
+  for (const section of doc.tripPlan.itinerary.sections) section.blocks = section.blocks.filter(b => b.id !== entry.block);
+  doc.tripPlan.itinerary.sections.find(s => s.date === '2027-05-11').heading += ' phone edit';
+  const server = fakeServer(t, doc);
+  const f = files(tmp(), { desired: V.desired2, lock: V.lock2 });
+  const base = { ...opts, desired: f.desired, last: f.lock };
+  const plan = await syncPlan(base, TRIP);
+  assert.equal(plan.exitCode, EXIT.ok);
+  assert.ok(plan.output.drift.length > 0);
+  assert.deepEqual(plan.output.missing_mapped, [{ key, id: entry.block }]);
+  assert.deepEqual(plan.output.tripwire, { tripped: false, reason: null, missing_count: 1, mapped_count: 14 });
+  for (const sub of ['plan', 'apply']) {
+    const result = await runSync({ ...base, expectVersion: String(doc.tripPlan.overallVersion) }, sub, [TRIP]);
+    assert.equal(result.exitCode, EXIT.drift);
+    const out = JSON.parse(result.rawOutput);
+    assert.ok(out.unacknowledged.length > 0);
+    assert.deepEqual(out.missing_mapped, plan.output.missing_mapped);
+    assert.deepEqual(out.tripwire, plan.output.tripwire);
+  }
+  assert.equal(server.posts.length, 0);
+});
+
 test('apply exits 3 on each structural refusal and writes nothing', async t => {
   for (const name of ['duplicate', 'missing_section', 'moved_day', 'wiped', 'unknown_type', 'extra_day']) {
     const doc = docOf(`refuse_${name}`);
@@ -483,7 +464,7 @@ test('apply exits 3 on each structural refusal and writes nothing', async t => {
     const f = files(tmp(), { desired: V.desired2, lock: V.lock2 });
     const result = await runSync({ ...opts, desired: f.desired, last: f.lock, expectVersion: String(doc.tripPlan.overallVersion) }, 'apply', [TRIP]);
     assert.equal(result.exitCode, EXIT.refused, name);
-    assert.deepEqual(JSON.parse(result.rawOutput).refusals, V.vectors[`refuse_${name}`].expected.refusals);
+    assert.deepEqual(JSON.parse(result.rawOutput).refusals, (AUTOMATIC[`refuse_${name}`] ?? V.vectors[`refuse_${name}`].expected).refusals);
     assert.equal(server.posts.length, 0);
   }
 });
@@ -529,7 +510,7 @@ test('a plan-invalid capture (no --desired) reports every changed key with field
   fakeServer(t, docOf('edited'));
   const f = files(tmp(), { lock: V.lock2 });
   const result = await syncPlan({ ...opts, last: f.lock }, TRIP);
-  assert.deepEqual(result.output.drift, V.vectors.drift_no_desired.expected.drift);
+  assert.deepEqual(result.output.drift, AUTOMATIC.drift_no_desired.drift);
   assert.equal(result.output.op_count, 0);
 });
 
@@ -773,6 +754,19 @@ test('restore keeps the drift gate and the version gate', async t => {
   const stale = await runSync({ ...opts, fromSnapshot: f.pre, last: f.last, targetLock: f.target, expectVersion: '1' }, 'restore', [TRIP]);
   assert.equal(stale.exitCode, EXIT.version);
   assert.equal(server.posts.length, 0);
+});
+
+test('restore can recover a wiped trip from a known snapshot', async t => {
+  const server = fakeServer(t, docOf('refuse_wiped'));
+  const dir = tmp();
+  const f = files(dir, { pre: docOf('after'), lock: V.lock2 });
+  const report = join(dir, 'report.json');
+  const plan = await syncPlan({ ...opts, last: f.lock, outReport: report }, TRIP);
+  assert.equal(plan.output.tripwire.tripped, true);
+  const result = await syncRestore({ ...opts, fromSnapshot: f.pre, last: f.lock, targetLock: f.lock, expectVersion: '101', ackDrift: report }, TRIP);
+  assert.equal(result.exitCode, EXIT.ok);
+  assert.equal(result.output.verified, true);
+  assert.equal(server.posts.length, 1);
 });
 
 // ---------- redaction and snapshots ----------

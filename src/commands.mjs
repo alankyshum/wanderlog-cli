@@ -407,10 +407,10 @@ normal day-plan place block when native hotel cards are not desired.`,
       Read-only. Fetches (or reads --snapshot), normalises, diffs the desired document by id,
       classifies drift against the lock (one fingerprint per change) and lists refusals.
       Writes P (redacted fetch) and R (drift report, with --last). Exit 0, or 3 on a refusal.
-  plan <tripKey> --desired F --last LOCK --expect-version N --ack-drift R --ack-missing-block ID ...
-      Reviewed read-only preview: live fetch and apply's gates and batch simulation, no audit claim.
-      No --snapshot, --out-snapshot or --out-report; apply rechecks everything and claims approval.
+  plan <tripKey> --desired F [--last LOCK] --expect-version N [--ack-drift R]
+      Read-only apply preview: live fetch, gates and batch simulation; no output files or post.
   apply <tripKey> --desired F --last LOCK --expect-version N [--ack-drift R] [--ack-missing-block ID ...] [--out-snapshot P]
+      Missing mappings are accepted unless the wipe tripwire trips; --ack-missing-block is deprecated.
       Exit 8 if overallVersion != N, 3 on a refusal, 10 on drift whose fingerprint is not in R.
       Otherwise one guarded batch, then a re-fetch: managed sections must equal desired and
       overallVersion must be N + 1 (else exit 7, never retried). A compare refusal is exit 5.
