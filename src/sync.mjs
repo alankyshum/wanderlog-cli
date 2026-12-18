@@ -421,9 +421,10 @@ function analyseCore(doc, desired, lockIn) {
   if (reason) refusals.push(`wipe tripwire: ${reason}`);
   // A missing mapped identity is a remote deletion, not a request to recreate it.
   const missingKeys = new Set(missingMapped.map(e => e.key));
+  const missingIds = new Set(missingMapped.map(e => e.id));
   if (desired) {
     desired = clone(desired);
-    for (const section of desired.sections) section.blocks = section.blocks.filter(b => !missingKeys.has(b.key));
+    for (const section of desired.sections) section.blocks = section.blocks.filter(b => !missingKeys.has(b.key) && !missingIds.has(b.id));
     dSections = desired.sections;
   }
 

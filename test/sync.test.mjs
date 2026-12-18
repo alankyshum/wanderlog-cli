@@ -256,6 +256,29 @@ test('an unrelated write never recreates missing mapped blocks', async t => {
   assert.equal(Object.hasOwn(result.output.hashes.entries, key), false);
 });
 
+test('a renamed missing mapped block is not recreated, even during an unrelated write', async t => {
+  const doc = clone(docOf('after'));
+  const [key, entry] = Object.entries(V.lock2.entries)[0];
+  for (const section of doc.tripPlan.itinerary.sections) section.blocks = section.blocks.filter(b => b.id !== entry.block);
+  const server = fakeServer(t, doc);
+  const desired = clone(V.desired2);
+  const block = desired.sections.flatMap(s => s.blocks).find(b => b.id === entry.block);
+  assert.equal(block.key, key);
+  block.key = `${key}-renamed`;
+  desired.sections.find(s => s.key === 'day:2027-05-11').heading += ' updated';
+  const f = files(tmp(), { desired, lock: V.lock2 });
+  const base = { ...opts, desired: f.desired, last: f.lock };
+  const plan = await syncPlan(base, TRIP);
+  assert.equal(plan.exitCode, EXIT.ok);
+  assert.deepEqual(plan.output.tripwire, { tripped: false, reason: null, missing_count: 1, mapped_count: 14 });
+  assert.deepEqual(plan.output.missing_mapped, [{ key, id: entry.block }]);
+  assert.equal(plan.output.ops.some(op => op.op === 'replace_blocks' || op.op === 'insert_section'), false);
+  const applied = await syncApply({ ...base, expectVersion: '101' }, TRIP);
+  assert.equal(applied.exitCode, EXIT.ok);
+  assert.equal(server.posts.length, 1);
+  assert.equal(server.doc.tripPlan.itinerary.sections.flatMap(s => s.blocks).some(b => b.id === entry.block), false);
+});
+
 test('trip identity mismatch trips guard in plan and apply without posting', async t => {
   const server = fakeServer(t, docOf('after'));
   const dir = tmp();
@@ -408,6 +431,30 @@ test('apply exits 10 on drift missing from --ack-drift, and proceeds once every 
   // The file wins: the app-added note is gone, the edited text is back, ribeira is re-created.
   const after = analyse(server.doc, V.desired2, V.lock2);
   assert.equal(after.op_count, 0);
+});
+
+test('unacknowledged drift reports missing mappings and tripwire for apply and reviewed preview', async t => {
+  const doc = clone(docOf('after'));
+  const [key, entry] = Object.entries(V.lock2.entries)[0];
+  for (const section of doc.tripPlan.itinerary.sections) section.blocks = section.blocks.filter(b => b.id !== entry.block);
+  doc.tripPlan.itinerary.sections.find(s => s.date === '2027-05-11').heading += ' phone edit';
+  const server = fakeServer(t, doc);
+  const f = files(tmp(), { desired: V.desired2, lock: V.lock2 });
+  const base = { ...opts, desired: f.desired, last: f.lock };
+  const plan = await syncPlan(base, TRIP);
+  assert.equal(plan.exitCode, EXIT.ok);
+  assert.ok(plan.output.drift.length > 0);
+  assert.deepEqual(plan.output.missing_mapped, [{ key, id: entry.block }]);
+  assert.deepEqual(plan.output.tripwire, { tripped: false, reason: null, missing_count: 1, mapped_count: 14 });
+  for (const sub of ['plan', 'apply']) {
+    const result = await runSync({ ...base, expectVersion: String(doc.tripPlan.overallVersion) }, sub, [TRIP]);
+    assert.equal(result.exitCode, EXIT.drift);
+    const out = JSON.parse(result.rawOutput);
+    assert.ok(out.unacknowledged.length > 0);
+    assert.deepEqual(out.missing_mapped, plan.output.missing_mapped);
+    assert.deepEqual(out.tripwire, plan.output.tripwire);
+  }
+  assert.equal(server.posts.length, 0);
 });
 
 test('apply exits 3 on each structural refusal and writes nothing', async t => {

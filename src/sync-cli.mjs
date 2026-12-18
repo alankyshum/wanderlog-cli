@@ -232,11 +232,11 @@ function checkTripIdentity(found, doc, tripKey, desired, lock) {
   }
 }
 
-function gateDrift(drift, ack) {
+function gateDrift(drift, ack, details = {}) {
   const acked = new Set((ack?.drift || []).map(r => r.fingerprint));
   const unacknowledged = drift.filter(r => !acked.has(r.fingerprint));
   if (unacknowledged.length) {
-    throw new SyncExit(EXIT.drift, `${unacknowledged.length} drift record(s) are not in --ack-drift; nothing written. Re-run sync plan and show the report`, { unacknowledged });
+    throw new SyncExit(EXIT.drift, `${unacknowledged.length} drift record(s) are not in --ack-drift; nothing written. Re-run sync plan and show the report`, { unacknowledged, ...details });
   }
 }
 
@@ -336,7 +336,7 @@ async function prepareApply(opts, tripKey) {
   if (found.tripwire.tripped) throw new SyncExit(EXIT.refused, `Refused: ${found.refusals.join('; ')}`, { refusals: found.refusals, tripwire: found.tripwire, missing_mapped: found.missing_mapped });
   if (before !== expected) throw new SyncExit(EXIT.version, `overallVersion is ${before}, expected ${expected}: the trip changed since sync plan; nothing written`, { expected, found: before, tripwire: found.tripwire });
   if (found.refusals.length) throw new SyncExit(EXIT.refused, `Refused: ${found.refusals.join('; ')}`, { refusals: found.refusals, tripwire: found.tripwire, missing_mapped: found.missing_mapped });
-  gateDrift(found.drift, ack);
+  gateDrift(found.drift, ack, { tripwire: found.tripwire, missing_mapped: found.missing_mapped });
   return { desired, lock, doc, before, found };
 }
 
