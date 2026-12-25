@@ -1,10 +1,17 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { loadToken } from './token-store.mjs';
 import { ApiError, AuthExpiredError, AuthRequiredError, NetworkError, NotFoundError, redact } from './errors.mjs';
 
 const DEFAULT_BASE_URL = 'https://wanderlog.com';
+// Reads only: per-attempt limit covering headers and body, and the pause before the one retry.
+// 25 s: three slow reads (51 s each) leave about 27 s of the caller's 180 s cap for the POST in sync apply/restore.
+const DEFAULT_READ_TIMEOUT_MS = 25_000;
+const DEFAULT_RETRY_DELAY_MS = 1_000;
 
 export function createClient(opts = {}) {
   const baseUrl = (opts.baseUrl || DEFAULT_BASE_URL).replace(/\/$/, '');
+  const readTimeoutMs = opts.readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS;
+  const retryDelayMs = opts.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   let tokenPromise = null;
 
   async function resolveCookies() {
@@ -24,18 +31,40 @@ export function createClient(opts = {}) {
     };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
+    const init = { method, headers, body: body === undefined ? undefined : JSON.stringify(body) };
+
+    // A write's outcome may be uncertain after a failure, so it is sent once.
+    if (method !== 'GET') return send(requestPath, init);
+
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await send(requestPath, init, readTimeoutMs);
+      } catch (err) {
+        const transient = err instanceof NetworkError
+          || (err instanceof ApiError && (err.status === 429 || err.status >= 500));
+        if (!transient) throw err;
+        if (attempt === 2) {
+          err.message += ` (after ${attempt} attempts)`;
+          throw err;
+        }
+        await sleep(retryDelayMs);
+      }
+    }
+  }
+
+  async function send(requestPath, init, timeoutMs) {
+    const isRead = timeoutMs !== undefined;
     let response;
+    let text;
     try {
-      response = await fetch(`${baseUrl}${requestPath}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
+      response = await fetch(`${baseUrl}${requestPath}`, isRead ? { ...init, signal: AbortSignal.timeout(timeoutMs) } : init);
+      if (isRead) text = await response.text();
     } catch (err) {
-      throw new NetworkError(redact(`Network error while contacting Wanderlog: ${err.message}`));
+      const reason = err.name === 'TimeoutError' ? `request timed out after ${timeoutMs} ms` : err.message;
+      throw new NetworkError(redact(`Network error while contacting Wanderlog: ${reason}`));
     }
 
-    const text = await response.text();
+    if (!isRead) text = await response.text();
     const data = parseJson(text, response.status);
     if (response.status === 401 || response.status === 403) throw new AuthExpiredError();
     if (response.status === 404) throw new NotFoundError(`Wanderlog resource not found: ${requestPath}`);
