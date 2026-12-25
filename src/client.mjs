@@ -4,7 +4,8 @@ import { ApiError, AuthExpiredError, AuthRequiredError, NetworkError, NotFoundEr
 
 const DEFAULT_BASE_URL = 'https://wanderlog.com';
 // Reads only: per-attempt limit covering headers and body, and the pause before the one retry.
-const DEFAULT_READ_TIMEOUT_MS = 30_000;
+// 25 s: three slow reads (51 s each) leave about 27 s of the caller's 180 s cap for the POST in sync apply/restore.
+const DEFAULT_READ_TIMEOUT_MS = 25_000;
 const DEFAULT_RETRY_DELAY_MS = 1_000;
 
 export function createClient(opts = {}) {

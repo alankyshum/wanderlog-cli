@@ -198,7 +198,7 @@ Fixtures must not contain real cookies, personal data, or real trip IDs except t
 
 ## Exit codes
 
-Reads (GET) get 30 s per attempt and one retry after a network error, timeout, HTTP 429 or 5xx; writes are sent once, with no added timeout.
+Reads (GET) get 25 s per attempt and one retry after a network error, timeout, HTTP 429 or 5xx; writes are sent once, with no added timeout.
 
 | Code | Meaning |
 |---:|---|
